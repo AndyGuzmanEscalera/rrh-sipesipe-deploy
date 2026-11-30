@@ -16,6 +16,19 @@ class AttendanceService:
         self.repository=AttendanceRepository(db)
         self.shifts=ShiftRepository(db)
 
+    def _document_number(self,employee):
+        """CI vigente del funcionario en Correspondencia.
+
+        Es el unico criterio valido para encontrar sus marcaciones: si el
+        funcionario no tiene CI no hay busqueda alternativa posible.
+        """
+        document=(employee.document_number or '').strip()
+        if not document:
+            raise problem('biometric_document_number_required',
+                'El funcionario no tiene CI registrado en Correspondencia; '
+                'sin CI no se pueden recuperar sus marcaciones biometricas.',422)
+        return document
+
     def context(self,contract_id,year,month):
         # Policy is effective in the selected nominal month; it must also cover
         # the whole resulting period. A transition within it stays unconfirmed.
@@ -36,6 +49,7 @@ class AttendanceService:
     def report(self,employee_id,contract_id,year,month,start_date=None,end_date=None):
         employee=self.client.get_employee(employee_id)
         header=employee_header(employee)
+        document=self._document_number(employee)
         policy,period,pending=self.context(contract_id,year,month)
         if start_date is not None or end_date is not None:
             if (start_date is None or end_date is None or period is None or
@@ -49,19 +63,25 @@ class AttendanceService:
         days=[]; revisions=[]
         # Missing contract population/semantics never triggers evaluation on guessed dates.
         if period and not pending:
-            marks=self.repository.records(employee_id,period,employee.document_number)
+            marks=self.repository.records(employee_id,period,document)
             by_day={}
             for mark in marks:
                 by_day.setdefault(mark.timestamp.date(),[]).append(mark)
             day=period.start_date
+            # La cobertura se resuelve una vez por periodo con los dispositivos
+            # del CI: un dia sin marcaciones no es un problema de configuracion.
+            devices,complete=self.repository.report_coverage(
+                employee_id,period.start_date,period.end_exclusive-timedelta(days=1),document)
+            today=self.today_fn()
             while day<period.end_exclusive:
                 parameters,revision=self.repository.parameters_on(day)
                 if revision: revisions.append(revision)
                 schedule,issues=self.shifts.schedule(employee_id,day)
-                coverage,coverage_issues=self.repository.coverage(employee_id,day,self.today_fn(),employee.document_number)
-                result=evaluate_day(employee_id,day,schedule,parameters,by_day.get(day,()),coverage,self.now_fn())
+                covered=bool(devices) and day<today and devices<=complete.get(day,set())
+                result=evaluate_day(employee_id,day,schedule,parameters,by_day.get(day,()),covered,self.now_fn())
                 # Keep all institutionally pending decisions, including exit policy.
-                all_issues=tuple(dict.fromkeys((*result.pending_configuration,*issues,*coverage_issues)))
+                requirements=() if covered else (('biometric_coverage',) if devices else ())
+                all_issues=tuple(dict.fromkeys((*result.pending_configuration,*issues,*requirements)))
                 result=result.model_copy(update={'pending_configuration':all_issues,
                     'parameters_snapshot':parameters,'parameters_revision_id':revision.id if revision else None})
                 pending.extend(all_issues)
@@ -85,10 +105,11 @@ class AttendanceService:
             raise problem('invalid_report_range', 'Seleccione un rango válido de hasta 367 días.', 422)
         employee = self.client.get_employee(employee_id)
         header = employee_header(employee)
+        document = self._document_number(employee)
         period = EvaluationPeriod(start_date=start, end_exclusive=end + timedelta(days=1))
         dates = [start + timedelta(days=i) for i in range((end - start).days + 1)]
         marks = {}
-        for record in self.repository.records(employee_id, period, employee.document_number):
+        for record in self.repository.records(employee_id, period, document):
             marks.setdefault(record.timestamp.date(), []).append(record)
         schedules, configured_shifts = self.shifts.report_schedules(employee_id, dates)
         parameters = self.repository.report_parameters(dates)
@@ -128,7 +149,7 @@ class AttendanceService:
                     for expected_at in (datetime.combine(day, clock),))
                 schedules[day] = (DaySchedule(day=day, shift_id='temporary-report', name=schedule_name, events=events), ())
                 parameters[day] = (values, None)
-        devices, complete = self.repository.report_coverage(employee_id, start, end, employee.document_number)
+        devices, complete = self.repository.report_coverage(employee_id, start, end, document)
         today = self.today_fn()
         now = self.now_fn()
         days = []
@@ -138,7 +159,7 @@ class AttendanceService:
             values, revision = parameters.get(day, (None, None))
             covered = bool(devices) and day < today and devices <= complete.get(day, set())
             result = evaluate_day(employee_id, day, schedule, values, marks.get(day, ()), covered, now)
-            requirements = () if covered else ('biometric_coverage' if devices else 'biometric_employee_link',)
+            requirements = () if covered else (('biometric_coverage',) if devices else ())
             all_issues = tuple(dict.fromkeys((*result.pending_configuration, *issues, *requirements)))
             pending.update(dict.fromkeys(all_issues))
             days.append(result.model_copy(update={'pending_configuration': all_issues,

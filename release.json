@@ -1,8 +1,8 @@
 {
-  "release": "qa-ff7a47586459",
-  "source_sha": "ff7a47586459d37c60cb03310b83c1d202642cef",
+  "release": "qa-93caf5d95ac9",
+  "source_sha": "93caf5d95ac98d15ce6850cbfe15267d682072d9",
   "source_branch": "develop",
-  "build_date": "2026-11-24T18:11:34.221541-04:00",
+  "build_date": "2026-11-30T12:36:05.287976-04:00",
   "status": "validated",
-  "notes": "Runtime from backend develop ff7a47586459d37c60cb03310b83c1d202642cef; QA overlay applied; Python 3.12.10 deployment tests: 20 passed, 1 skipped; Docker Compose config validated with synthetic variables including POSTGRES_PASSWORD; backend focused tests: 51 passed; Flutter analyze clean, 102 tests passed, web release build succeeded; no Debian deployment."
+  "notes": "Exact committed runtime from develop 93caf5d95ac98d15ce6850cbfe15267d682072d9; attendance marks queried by institutional CI only; QA correspondencia HTTP overlay retained; focused CI query tests passed; no Debian deployment."
 }

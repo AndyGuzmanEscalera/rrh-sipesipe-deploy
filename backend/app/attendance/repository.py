@@ -1,14 +1,12 @@
 from datetime import date,datetime,time
-from sqlalchemy import select,or_,tuple_,and_
+from sqlalchemy import select,or_
 from pydantic import ValidationError
 from app.attendance.models import Parameters,Policy
 from app.attendance.evaluation_models import EmployeeHeader,EvaluationParameters,RawMark
-from app.biometric.models import Record,EmployeeLink,Coverage
-
+from app.biometric.models import Record,Coverage
 
 def applicable(model,day):
     return model.valid_from<=day,or_(model.valid_to.is_(None),model.valid_to>=day)
-
 
 class AttendanceRepository:
     def __init__(self,db):
@@ -42,12 +40,15 @@ class AttendanceRepository:
         return result
 
     def report_coverage(self, employee_id, start, end, document_number=None):
-        devices = set(self.db.scalars(select(EmployeeLink.device_id).where(
-            EmployeeLink.funcionario_id_external == employee_id, EmployeeLink.is_active.is_(True))))
+        """Dispositivos con marcaciones del CI en el periodo.
+
+        La identidad es el CI: los vínculos y los UUID históricos no intervienen.
+        """
         document=(document_number or '').strip()
-        if document:
-            devices.update(self.db.scalars(select(Record.device_id).where(
-                Record.biometric_user_id == document, Record.date.between(start, end)).distinct()))
+        if not document:
+            raise ValueError('The official has no institutional CI')
+        devices=set(self.db.scalars(select(Record.device_id).where(
+            Record.biometric_user_id == document, Record.date.between(start, end)).distinct()))
         if not devices:
             return devices, {}
         complete = {}
@@ -61,42 +62,44 @@ class AttendanceRepository:
         return rows[0] if len(rows)==1 else None
 
     def records(self,employee_id,period,document_number=None):
-        """Read RAW by institutional CI, with explicit links as exceptions.
+        """Read RAW by institutional CI. The CI is the only valid identity.
 
-        No report requires a prior link row: CI is the normal biometric identity.
-        An explicit link owned by a different employee wins over a CI collision.
+        Every official is registered on the biometric devices with the same CI
+        that Correspondencia holds, so the CI is the single criterion to find
+        the marks. ``funcionario_id_external`` and the biometric links are not
+        part of the search: they neither select nor exclude rows.
+
+        The marks of every device that shares the CI are returned, in
+        chronological order. ``employee_id`` only identifies the official
+        inside the report; it never filters.
         """
-        identity=[Record.funcionario_id_external==employee_id]
-        links=list(self.db.execute(select(EmployeeLink.device_id,EmployeeLink.biometric_user_id).where(
-            EmployeeLink.funcionario_id_external==employee_id,EmployeeLink.is_active.is_(True))))
-        if links:
-            identity.append(tuple_(Record.device_id,Record.biometric_user_id).in_(links))
         document=(document_number or '').strip()
-        if document:
-            conflicts=select(EmployeeLink.device_id,EmployeeLink.biometric_user_id).where(
-                EmployeeLink.is_active.is_(True),EmployeeLink.funcionario_id_external!=employee_id)
-            identity.append(and_(Record.biometric_user_id==document,
-                ~tuple_(Record.device_id,Record.biometric_user_id).in_(conflicts)))
-        rows=self.db.scalars(select(Record).where(or_(*identity),
+        if not document:
+            raise ValueError('The official has no institutional CI')
+        rows=self.db.scalars(select(Record).where(Record.biometric_user_id==document,
             Record.timestamp>=datetime.combine(period.start_date,time.min),
             Record.timestamp<datetime.combine(period.end_exclusive,time.min)).order_by(Record.timestamp,Record.record_id))
         return tuple(RawMark(record_id=r.record_id,device_id=r.device_id,user_id=r.biometric_user_id,
-            # The authorized query resolved ownership by CI or an explicit link.
-            # Rebind in memory even if RAW retains an obsolete external UUID.
+            # The CI resolved the ownership; the report identifies the official
+            # by its Correspondencia UUID without touching the RAW row.
             funcionario_id=employee_id,timestamp=r.timestamp,status=r.status_raw,punch=r.punch_raw,
             uid=r.uid_raw,source=r.source,source_file_name=r.source_file_name,import_batch_id=r.import_batch_id) for r in rows)
 
     def coverage(self,employee_id,day,today,document_number=None):
-        devices=set(self.db.scalars(select(EmployeeLink.device_id).where(
-            EmployeeLink.funcionario_id_external==employee_id,EmployeeLink.is_active.is_(True))))
+        """Cobertura del dia segun las marcaciones del CI.
+
+        Los vínculos y los UUID históricos no intervienen en la cobertura.
+        Sin marcaciones del CI ese dia no hay dispositivo que exigir.
+        """
         document=(document_number or '').strip()
-        if document:
-            devices.update(self.db.scalars(select(Record.device_id).where(
-                Record.biometric_user_id==document,Record.date==day).distinct()))
+        if not document:
+            raise ValueError('The official has no institutional CI')
+        devices=set(self.db.scalars(select(Record.device_id).where(
+            Record.biometric_user_id == document, Record.date==day).distinct()))
         if not devices:
-            return None,('biometric_employee_link',)
+            return None,()
         complete=set(self.db.scalars(select(Coverage.device_id).where(Coverage.device_id.in_(devices),
-            Coverage.date==day,Coverage.status=='COMPLETE')))
+            Coverage.date==day, Coverage.status=='COMPLETE')))
         return (True,()) if day<today and devices<=complete else (None,('biometric_coverage',))
 
 

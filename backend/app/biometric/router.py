@@ -1,6 +1,6 @@
 import uuid
 from datetime import date, datetime, timezone
-from fastapi import APIRouter,Depends,Query
+from fastapi import APIRouter,Depends,Query,Response
 from pydantic import BaseModel
 from sqlalchemy import select,update,func,text
 from sqlalchemy.exc import SQLAlchemyError
@@ -93,6 +93,14 @@ def sync_photos(payload: PhotoSyncInput, db=Depends(get_db), actor=Depends(requi
                 errors.append({'employee_id': str(employee.id), 'code': getattr(exc, 'code', 'photo_sync_failed')})
     return {'employees_considered': len(employees), 'updated': updated,
             'without_document': without_document, 'errors': errors}
+
+
+@router.get('/attendance/employees/{employee_id}/photo')
+def employee_photo(employee_id: uuid.UUID, actor=Depends(require_permission('rrhh.read')),
+                   client=Depends(make_client)):
+    payload, mime_type = client.get_employee_photo(employee_id)
+    return Response(content=payload, media_type=mime_type,
+                    headers={'Cache-Control': 'private, max-age=300'})
 
 
 @router.post('/biometric/sync', status_code=202, response_model=Batch)

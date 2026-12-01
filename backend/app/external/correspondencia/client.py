@@ -141,3 +141,25 @@ class CorrespondenciaClient:
             status = response.status_code if response.status_code in {401,403,404} else 503
             raise CorrespondenciaError('correspondencia_rejected' if status in {401,403} else
                 'employee_not_found' if status == 404 else 'correspondencia_unavailable', status)
+
+    def get_employee_photo(self, employee_id, *, bearer=None):
+        token = self.config.token if bearer is None else bearer
+        if not self.config.url or not token:
+            raise CorrespondenciaError('correspondencia_not_configured')
+        try:
+            with httpx.Client(base_url=self.config.url.rstrip('/')+'/', timeout=self.config.timeout,
+                    transport=self.transport, follow_redirects=False) as client:
+                response = client.get('admin/employees/'+quote(str(employee_id), safe='')+'/photo',
+                    headers={'Authorization': 'Bearer '+token})
+        except httpx.TimeoutException:
+            raise CorrespondenciaError('correspondencia_timeout', 504) from None
+        except httpx.HTTPError:
+            raise CorrespondenciaError('correspondencia_unavailable') from None
+        if response.status_code >= 300:
+            status = response.status_code if response.status_code in {401,403,404} else 503
+            raise CorrespondenciaError('correspondencia_rejected' if status in {401,403} else
+                'employee_not_found' if status == 404 else 'correspondencia_unavailable', status)
+        mime_type = response.headers.get('content-type', '').split(';', 1)[0].lower()
+        if mime_type not in {'image/jpeg', 'image/png'} or not response.content:
+            raise CorrespondenciaError('correspondencia_invalid_response')
+        return response.content, mime_type

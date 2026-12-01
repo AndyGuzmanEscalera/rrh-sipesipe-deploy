@@ -54,3 +54,6 @@ class BiometricService:
 
     def users(self):
         return self.client.get_users()
+
+    def photo(self, ci):
+        return self.client.get_photo(ci)

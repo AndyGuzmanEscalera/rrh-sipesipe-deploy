@@ -165,6 +165,23 @@ class BiometricApiClient:
         """Todas las marcaciones del filtro, en una sola lista."""
         return list(self.iter_attendance(page_size=page_size, **filters))
 
+    def get_photo(self, ci):
+        try:
+            with httpx.Client(base_url=self.config.base_url, timeout=self.config.timeout,
+                              headers={"Authorization": "Bearer " + self.config.token},
+                              transport=self._transport, follow_redirects=False) as client:
+                response = client.get("/photos/" + str(ci))
+        except httpx.TimeoutException:
+            raise BiometricApiError("biometric_api_timeout", "La API biometrica no respondio dentro del tiempo configurado.") from None
+        except httpx.HTTPError:
+            raise BiometricApiError("biometric_api_unreachable", "No fue posible contactar la API biometrica.") from None
+        if response.status_code >= 300:
+            raise error_for_status(response.status_code, _detail(response))
+        content_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
+        if content_type not in {"image/jpeg", "image/png"} or not response.content:
+            raise BiometricApiError("biometric_api_invalid_response", "La API biometrica devolvio una fotografia no valida.")
+        return response.content, content_type
+
     # -- utilidades ---------------------------------------------------------
     def _check_device(self, payload):
         """El identificador de la API debe coincidir con el configurado en RRHH.

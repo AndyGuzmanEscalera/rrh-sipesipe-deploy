@@ -123,3 +123,21 @@ class CorrespondenciaClient:
 
     def get_roles(self):
         return self.request('admin/roles')
+
+    def replace_employee_photo(self, employee_id, payload, mime_type, *, bearer=None):
+        token = self.config.token if bearer is None else bearer
+        if not self.config.url or not token:
+            raise CorrespondenciaError('correspondencia_not_configured')
+        try:
+            with httpx.Client(base_url=self.config.url.rstrip('/')+'/', timeout=self.config.timeout,
+                    transport=self.transport, follow_redirects=False) as client:
+                response = client.put('admin/employees/'+quote(str(employee_id), safe='')+'/photo', content=payload,
+                    headers={'Authorization': 'Bearer '+token, 'Content-Type': mime_type})
+        except httpx.TimeoutException:
+            raise CorrespondenciaError('correspondencia_timeout', 504) from None
+        except httpx.HTTPError:
+            raise CorrespondenciaError('correspondencia_unavailable') from None
+        if response.status_code >= 300:
+            status = response.status_code if response.status_code in {401,403,404} else 503
+            raise CorrespondenciaError('correspondencia_rejected' if status in {401,403} else
+                'employee_not_found' if status == 404 else 'correspondencia_unavailable', status)

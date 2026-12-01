@@ -26,6 +26,10 @@ class SyncInput(DateRange):
     force:bool=False
 
 
+class PhotoSyncInput(BaseModel):
+    employee_id: uuid.UUID | None = None
+
+
 def checked_dates(start,end):
     try:
         return DateRange(start_date=start,end_date=end)
@@ -51,6 +55,32 @@ def users(actor=Depends(require_permission('rrhh.read'))):
     with service.device_lock(get_engine()):
         result=service.users()
     return {'device_id':service.config.device_id,'users':result}
+
+
+@router.post('/biometric/photos/sync')
+def sync_photos(payload: PhotoSyncInput, db=Depends(get_db), actor=Depends(require_permission('rrhh.manage')),
+                client=Depends(make_client)):
+    """Recupera JPEG/PNG del equipo y lo persiste en Correspondencia; no toca RAW."""
+    device_id = get_settings().biometric_device_id
+    query = select(EmployeeLink).where(EmployeeLink.device_id == device_id, EmployeeLink.is_active.is_(True))
+    if payload.employee_id is not None:
+        query = query.where(EmployeeLink.funcionario_id_external == payload.employee_id)
+    links = list(db.scalars(query))
+    service = BiometricService()
+    updated, missing, errors = 0, [], []
+    with service.device_lock(get_engine()):
+        for link in links:
+            try:
+                employee = client.get_employee(link.funcionario_id_external)
+                ci = (employee.document_number or '').strip()
+                if not ci:
+                    missing.append(str(link.funcionario_id_external)); continue
+                image, mime_type = service.photo(ci)
+                client.replace_employee_photo(link.funcionario_id_external, image, mime_type)
+                updated += 1
+            except Exception as exc:
+                errors.append({'employee_id': str(link.funcionario_id_external), 'code': getattr(exc, 'code', 'photo_sync_failed')})
+    return {'linked': len(links), 'updated': updated, 'without_document': missing, 'errors': errors}
 
 
 @router.post('/biometric/sync', status_code=202, response_model=Batch)

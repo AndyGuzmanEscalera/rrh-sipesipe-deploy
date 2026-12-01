@@ -1,5 +1,5 @@
 import uuid
-from datetime import date
+from datetime import date,time
 from fastapi import APIRouter,Depends
 from pydantic import BaseModel,Field,model_validator
 from sqlalchemy import select,or_,text
@@ -12,6 +12,9 @@ from app.attendance.schemas import ParametersInput,GenerateInput
 from app.attendance.parameters import ParametersRevision,parameters_output,add_revision
 from app.attendance.repository import AttendanceRepository
 from app.attendance.service import AttendanceService
+from app.attendance import special_schedules
+from app.attendance.record_activations import (record_activation_states,
+                                               set_record_activation_state)
 from app.attendance.evaluation_models import GenerationResult,ContractCatalog,ContractOption
 
 router=APIRouter(prefix='/rrhh/attendance',tags=['attendance'])
@@ -93,3 +96,88 @@ def contracts(db=Depends(get_db),actor=Depends(require_permission('rrhh.read')))
 @router.post('/generate',response_model=GenerationResult)
 def generate(payload:GenerateInput,db=Depends(get_db),actor=Depends(require_permission('rrhh.read')),client=Depends(make_client)):
     return AttendanceService(db,client).generate(payload.contract_type_id,payload.year,payload.month)
+
+
+# --------------------------------------------------------------------------
+# Calendario institucional (jornadas especiales por fecha)
+# --------------------------------------------------------------------------
+
+SpecialScheduleInput = special_schedules.SpecialScheduleInput
+
+
+class SpecialScheduleState(BaseModel):
+    is_active:bool
+
+
+@router.get('/special-schedules')
+def list_special_schedules(date_from:date|None=None,date_to:date|None=None,active:bool|None=None,
+                           db=Depends(get_db),actor=Depends(require_permission('rrhh.read'))):
+    rows=special_schedules.list_schedules(db,date_from,date_to,active)
+    return [special_schedules.schedule_output(row) for row in rows]
+
+
+@router.get('/special-schedules/{schedule_id}')
+def get_special_schedule(schedule_id:uuid.UUID,db=Depends(get_db),actor=Depends(require_permission('rrhh.read'))):
+    return special_schedules.schedule_output(special_schedules.get_schedule(db,schedule_id))
+
+
+@router.post('/special-schedules',status_code=201)
+def create_special_schedule(payload:SpecialScheduleInput,db=Depends(get_db),actor=Depends(require_permission('rrhh.manage'))):
+    row=special_schedules.create_schedule(db,payload,actor.id)
+    return special_schedules.schedule_output(row)
+
+
+@router.put('/special-schedules/{schedule_id}')
+def update_special_schedule(schedule_id:uuid.UUID,payload:SpecialScheduleInput,db=Depends(get_db),
+                            actor=Depends(require_permission('rrhh.manage'))):
+    row=special_schedules.update_schedule(db,schedule_id,payload,actor.id)
+    return special_schedules.schedule_output(row)
+
+
+@router.post('/special-schedules/{schedule_id}/state')
+def change_special_schedule_state(schedule_id:uuid.UUID,payload:SpecialScheduleState,db=Depends(get_db),
+                                   actor=Depends(require_permission('rrhh.manage'))):
+    row=special_schedules.set_active(db,schedule_id,payload.is_active,actor.id)
+    return special_schedules.schedule_output(row)
+
+
+@router.get('/special-schedules/{schedule_id}/history')
+def special_schedule_history(schedule_id:uuid.UUID,db=Depends(get_db),actor=Depends(require_permission('rrhh.read'))):
+    from app.attendance.models import SpecialScheduleAudit
+    rows=db.scalars(select(SpecialScheduleAudit).where(SpecialScheduleAudit.schedule_id==schedule_id)
+        .order_by(SpecialScheduleAudit.created_at.desc()))
+    return [{'id':str(row.id),'action':row.action,
+             'actor_user_id_external':str(row.actor_user_id_external) if row.actor_user_id_external else None,
+             'detail':row.detail,'created_at':row.created_at.isoformat() if row.created_at else None} for row in rows]
+
+
+# --------------------------------------------------------------------------
+# Activacion y desactivacion de marcaciones individuales
+# --------------------------------------------------------------------------
+
+class RecordActivationInput(BaseModel):
+    is_active:bool
+    reason:str|None=Field(default=None,max_length=300)
+
+
+@router.get('/record-activations')
+def record_activations(record_ids:str|None=None,db=Depends(get_db),actor=Depends(require_permission('rrhh.read'))):
+    """Estado de activacion de las marcas indicadas.
+
+    Sin ``record_ids`` devuelve todas las decisiones registradas.
+    """
+    ids=tuple(part for part in (record_ids or '').split(',') if part)
+    rows=record_activation_states(db,ids)
+    return [{'record_id':key,'is_active':value['is_active'],'reason':value['reason'],
+             'updated_at':value['updated_at']} for key,value in sorted(rows.items())]
+
+
+@router.put('/record-activations/{record_id}')
+def set_record_activation(record_id:str,payload:RecordActivationInput,db=Depends(get_db),
+                          actor=Depends(require_permission('rrhh.manage'))):
+    """Activa o desactiva una marca.
+
+    El registro RAW no se modifica: la decision vive en RRHH, ligada al
+    identificador de la marca, y sobrevive a una nueva sincronizacion.
+    """
+    return set_record_activation_state(db,record_id,payload.is_active,payload.reason,actor.id)

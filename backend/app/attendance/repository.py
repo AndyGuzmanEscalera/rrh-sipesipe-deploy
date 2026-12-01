@@ -1,7 +1,7 @@
 from datetime import date,datetime,time
 from sqlalchemy import select,or_
 from pydantic import ValidationError
-from app.attendance.models import Parameters,Policy
+from app.attendance.models import Parameters,Policy,RecordActivation
 from app.attendance.evaluation_models import EmployeeHeader,EvaluationParameters,RawMark
 from app.biometric.models import Record,Coverage
 
@@ -61,6 +61,21 @@ class AttendanceRepository:
         rows=list(self.db.scalars(select(Policy).where(Policy.contract_type_id_external==contract_id,*applicable(Policy,day))))
         return rows[0] if len(rows)==1 else None
 
+    def record_activations(self,record_ids):
+        """Decisiones de activacion registradas para las marcas indicadas."""
+        if not record_ids:
+            return {}
+        rows=self.db.scalars(select(RecordActivation).where(RecordActivation.record_id.in_(tuple(record_ids))))
+        return {row.record_id:row for row in rows}
+
+    def inactive_record_ids(self,record_ids):
+        """Marcas desactivadas por el usuario: no participan en la evaluacion."""
+        if not record_ids:
+            return set()
+        rows=self.db.scalars(select(RecordActivation.record_id).where(
+            RecordActivation.record_id.in_(tuple(record_ids)),RecordActivation.is_active.is_(False)))
+        return set(rows)
+
     def records(self,employee_id,period,document_number=None):
         """Read RAW by institutional CI. The CI is the only valid identity.
 
@@ -82,6 +97,21 @@ class AttendanceRepository:
         return tuple(RawMark(record_id=r.record_id,device_id=r.device_id,user_id=r.biometric_user_id,
             # The CI resolved the ownership; the report identifies the official
             # by its Correspondencia UUID without touching the RAW row.
+            funcionario_id=employee_id,timestamp=r.timestamp,status=r.status_raw,punch=r.punch_raw,
+            uid=r.uid_raw,source=r.source,source_file_name=r.source_file_name,import_batch_id=r.import_batch_id) for r in rows)
+
+    def records_in_interval(self,employee_id,start,end,document_number=None):
+        """RAW del CI dentro de un intervalo de horas (jornada de varios dias).
+
+        El intervalo es cerrado en ambos extremos: una marcacion exactamente en
+        la hora de inicio o en la de fin pertenece a la jornada.
+        """
+        document=(document_number or '').strip()
+        if not document:
+            raise ValueError('The official has no institutional CI')
+        rows=self.db.scalars(select(Record).where(Record.biometric_user_id==document,
+            Record.timestamp>=start,Record.timestamp<=end).order_by(Record.timestamp,Record.record_id))
+        return tuple(RawMark(record_id=r.record_id,device_id=r.device_id,user_id=r.biometric_user_id,
             funcionario_id=employee_id,timestamp=r.timestamp,status=r.status_raw,punch=r.punch_raw,
             uid=r.uid_raw,source=r.source,source_file_name=r.source_file_name,import_batch_id=r.import_batch_id) for r in rows)
 

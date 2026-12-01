@@ -1,6 +1,6 @@
 import uuid
-from datetime import date, datetime
-from sqlalchemy import String, Date, DateTime, Integer, Boolean, CheckConstraint, func
+from datetime import date, datetime, time
+from sqlalchemy import String, Date, DateTime, Time, Integer, Boolean, CheckConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
@@ -42,3 +42,75 @@ class Policy(Base):
     confirmation_reference: Mapped[str | None] = mapped_column(String(500))
     __table_args__ = (CheckConstraint('cutoff_day BETWEEN 1 AND 31'),
         CheckConstraint('valid_to IS NULL OR valid_to >= valid_from'),)
+
+
+class SpecialSchedule(Base):
+    """Jornada institucional exception for a specific date.
+
+    RRHH owned: it only describes the working day of that date, never a
+    personnel/contract master. An active row always wins over the individual
+    report configuration (jornada temporal) for the same date.
+    """
+    __tablename__ = 'attendance_special_schedules'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    date: Mapped[date] = mapped_column(Date, index=True)
+    reason: Mapped[str] = mapped_column(String(300))
+    shift_type: Mapped[str] = mapped_column(String(20))
+    entry_time: Mapped[time] = mapped_column(Time)
+    exit_time: Mapped[time] = mapped_column(Time)
+    second_entry_time: Mapped[time | None] = mapped_column(Time)
+    second_exit_time: Mapped[time | None] = mapped_column(Time)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_by_user_id_external: Mapped[uuid.UUID | None]
+    updated_by_user_id_external: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+    __table_args__ = (
+        CheckConstraint("shift_type IN ('single','split')"),
+        CheckConstraint('exit_time > entry_time'),
+        CheckConstraint("(shift_type = 'single' AND second_entry_time IS NULL AND second_exit_time IS NULL) OR "
+                        "(shift_type = 'split' AND second_entry_time IS NOT NULL AND second_exit_time IS NOT NULL)"),
+        CheckConstraint("(second_entry_time IS NULL OR second_entry_time > exit_time) AND "
+                        "(second_exit_time IS NULL OR second_exit_time > second_entry_time)"),
+    )
+
+
+class SpecialScheduleAudit(Base):
+    """Immutable trail of every change over a special schedule."""
+    __tablename__ = 'attendance_special_schedule_audits'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    schedule_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    action: Mapped[str] = mapped_column(String(30))
+    actor_user_id_external: Mapped[uuid.UUID | None]
+    detail: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class RecordActivation(Base):
+    """Decision taken over an individual biometric mark.
+
+    The RAW record is never modified: this table only states whether the mark
+    takes part in the evaluation. The row is keyed by the mark identifier, so
+    the decision survives re-importing or synchronizing the same mark.
+    """
+    __tablename__ = 'attendance_record_activations'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    record_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    reason: Mapped[str | None] = mapped_column(String(300))
+    decided_by_user_id_external: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+
+
+class RecordActivationAudit(Base):
+    """Immutable trail of every activation decision over a mark."""
+    __tablename__ = 'attendance_record_activation_audits'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    record_id: Mapped[str] = mapped_column(String(64), index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean)
+    reason: Mapped[str | None] = mapped_column(String(300))
+    actor_user_id_external: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

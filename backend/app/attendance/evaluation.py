@@ -11,11 +11,12 @@ Reglas de la version 2 (documentadas y aplicadas de forma uniforme):
 3. La jornada en curso (dia actual cuya hora local todavia no llega a la salida
    final esperada) se informa EN CURSO: se muestran las marcaciones ya
    clasificables y se dejan en blanco las que todavia no existen.
-4. La tolerancia decide SI una desviacion cuenta, no cuanto se descuenta: dentro
-   de la tolerancia el valor es 0; fuera de la tolerancia cuenta la desviacion
-   real respecto de la hora esperada.
+4. Tolerancia inclusiva: se descuenta la tolerancia y solo el exceso es
+   penalizable. Dentro de la tolerancia el valor es 0; en el borde exacto
+   tambien es 0. Nunca se usa ceil.
 5. Los minutos son enteros (piso de los segundos exactos). Los segundos
-   exactos se conservan para auditoria.
+   exactos se conservan para auditoria. Sin minutos negativos ni observaciones
+   de atraso/salida anticipada cuando el resultado es cero.
 6. La ausencia se calcula como el horario de trabajo esperado que no esta
    cubierto por los intervalos de presencia. El descanso normal entre bloques no
    cuenta como ausencia.
@@ -79,7 +80,7 @@ def _event_metrics(event, mark, parameters):
 
 def _incident(kind, severity, description, records=(), seconds=None, event=None, suggestion=None):
     return Incident(type=kind, severity=severity, description=description, seconds=seconds,
-                    minutes=seconds / 60 if seconds is not None else None,
+                    minutes=_minutes(seconds) if seconds is not None else None,
                     record_ids=tuple(mark.record_id for mark in records), event_kind=event, suggestion=suggestion)
 
 
@@ -230,9 +231,11 @@ def _absence_seconds(expected_intervals, presence_intervals):
     return total
 
 
-def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None, now=None):
+def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None, now=None, allow_span=False):
     marks = tuple(sorted(records, key=lambda mark: (mark.timestamp, mark.record_id)))
-    if any(mark.funcionario_id != employee_id or mark.timestamp.date() != day for mark in marks):
+    if any(mark.funcionario_id != employee_id for mark in marks):
+        raise ValueError("Records must belong to the evaluated employee")
+    if not allow_span and any(mark.timestamp.date() != day for mark in marks):
         raise ValueError("Records must belong to the evaluated employee and local day")
     if len({mark.record_id for mark in marks}) != len(marks):
         raise ValueError("Repeated input record identity")
@@ -367,18 +370,20 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
     absence_seconds = None
     if presence_intervals and len(presence_intervals) == len(expected_intervals):
         absence_seconds = _absence_seconds(expected_intervals, presence_intervals)
-        # La falta de cobertura en los límites se contabiliza como atraso o salida anticipada.
+        # La falta de cobertura en los límites se contabiliza como atraso o
+        # salida anticipada: se resta el intervalo completo del borde para no
+        # duplicarlo en ausencia (regla institucional previa).
         boundary_seconds = 0
         for event in events:
             mark = selected.get(event.kind)
             if mark is None:
                 continue
-            delta = int((mark.timestamp-event.expected_at).total_seconds())
+            delta = int((mark.timestamp - event.expected_at).total_seconds())
             if event.kind.is_entry and delta > parameters.tolerance(event.kind):
                 boundary_seconds += delta
             elif not event.kind.is_entry and delta < -parameters.tolerance(event.kind):
                 boundary_seconds -= delta
-        absence_seconds = max(0, absence_seconds-boundary_seconds)
+        absence_seconds = max(0, absence_seconds - boundary_seconds)
         if _minutes(absence_seconds) > 0:
             incidents.append(_incident(IncidentType.ABSENCE, Severity.OBSERVATION,
                 f"Posible ausencia durante la jornada: {_minutes(absence_seconds)} min.", (), absence_seconds))

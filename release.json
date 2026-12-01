@@ -1,8 +1,8 @@
 {
-  "release": "qa-93caf5d95ac9",
-  "source_sha": "93caf5d95ac98d15ce6850cbfe15267d682072d9",
+  "release": "qa-8a4165e1ab6c",
+  "source_sha": "8a4165e1ab6cc57b207a1775458cdced1dfbad4f",
   "source_branch": "develop",
-  "build_date": "2026-11-30T12:36:05.287976-04:00",
-  "status": "validated",
-  "notes": "Exact committed runtime from develop 93caf5d95ac98d15ce6850cbfe15267d682072d9; attendance marks queried by institutional CI only; QA correspondencia HTTP overlay retained; focused CI query tests passed; no Debian deployment."
+  "build_date": "2026-12-01T23:00:52.543727+00:00",
+  "status": "prepared",
+  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; exact committed runtime; local validation required; no server deployment."
 }

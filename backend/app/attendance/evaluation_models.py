@@ -97,6 +97,10 @@ class DaySchedule(FrozenModel):
     shift_id: str
     name: str
     events: tuple[ExpectedEvent, ...] = ()
+    # Confirmacion explicita de una jornada que cruza el dia. Sin ella el
+    # motor rechaza los horarios nocturnos: solo la jornada de varios dias
+    # la activa de forma deliberada.
+    cross_day: bool = False
 
     @model_validator(mode="after")
     def coherent_schedule(self):
@@ -109,7 +113,7 @@ class DaySchedule(FrozenModel):
         times = [event.expected_at for event in self.events]
         if any(a >= b for a, b in zip(times, times[1:])):
             raise ValueError("Expected events must be strictly chronological")
-        if any(value.date() != self.day for event in self.events
+        if not self.cross_day and any(value.date() != self.day for event in self.events
                for value in (event.expected_at, event.window_start, event.window_end)):
             raise ValueError("Overnight shifts require a confirmed cross-day adapter")
         return self
@@ -167,6 +171,17 @@ class IntermediateInterval(FrozenModel):
     requires_review: bool = True
 
 
+class SpecialScheduleInfo(FrozenModel):
+    """Jornada institucional aplicada a una fecha (motivo y horario)."""
+    date: date
+    reason: str
+    shift_type: str
+    entry_time: time
+    exit_time: time
+    second_entry_time: time | None = None
+    second_exit_time: time | None = None
+
+
 class DailyEvaluation(FrozenModel):
     date: date
     status: DayStatus
@@ -176,6 +191,10 @@ class DailyEvaluation(FrozenModel):
     events: tuple[EventAssessment, ...] = ()
     parameters_snapshot: EvaluationParameters | None = None
     parameters_revision_id: uuid.UUID | None = None
+    special_schedule: SpecialScheduleInfo | None = None
+    # Marcaciones desactivadas por el usuario: el RAW sigue intacto, pero la
+    # marca no participa en el calculo del dia.
+    excluded_record_ids: tuple[str, ...] = ()
     morning_entry: datetime | None = None
     morning_exit: datetime | None = None
     afternoon_entry: datetime | None = None

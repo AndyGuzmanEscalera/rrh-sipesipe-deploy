@@ -107,6 +107,13 @@ def run_photo_once(factory=session_factory, bind=None, service_factory=Biometric
                         except Exception as exc:
                             logger.warning('Photo sync employee failed job=%s employee=%s code=%s',job_id,employee.id,
                                            getattr(exc,'code',type(exc).__name__))
+                            # A gateway/auth/timeout failure is shared by every
+                            # employee. Stop instead of issuing hundreds of
+                            # identical requests to the unavailable device.
+                            if isinstance(exc,BiometricApiError) and exc.code in {
+                                'biometric_device_unreachable','biometric_api_timeout',
+                                'biometric_api_unauthorized','biometric_api_error'}:
+                                raise
                             job.error_records += 1
                             job.error_message='Algunas fotografías no se pudieron sincronizar; revise el conteo de errores.'
                     db.commit()

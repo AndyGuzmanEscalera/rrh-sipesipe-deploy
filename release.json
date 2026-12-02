@@ -1,8 +1,8 @@
 {
-  "release": "qa-c76d22e10685",
-  "source_sha": "c76d22e106854929516d15f8910f7eec7f3a84f4",
+  "release": "qa-74a66012c9c9",
+  "source_sha": "74a66012c9c90c6961f7dd11f8acb59f51114ab9",
   "source_branch": "develop",
-  "build_date": "2026-12-02T15:07:38.608866+00:00",
-  "status": "validated",
-  "notes": "Exact runtime validated locally: Compose build/config, disposable PostgreSQL migrated through 0004_record_activations, API and worker healthy, GET /health 200; no server deployment."
+  "build_date": "2026-12-02T15:15:02.764779+00:00",
+  "status": "prepared",
+  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; exact committed runtime; local validation required; no server deployment."
 }

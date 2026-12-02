@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     cors_allow_origins: str = ''
     correspondencia_api_url: str = ''
     correspondencia_api_token: SecretStr = SecretStr('')
-    correspondencia_api_timeout: float = Field(default=30, gt=0, le=600)
+    correspondencia_api_timeout: float = Field(default=60, gt=0, le=600)
     correspondencia_refresh_cookie_name: str = 'refresh_token'
     session_cookie_name: str = 'rrhh_refresh_token'
     session_cookie_path: str = '/auth'

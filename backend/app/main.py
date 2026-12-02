@@ -1,3 +1,4 @@
+import logging
 from fastapi import FastAPI,Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
@@ -16,6 +17,7 @@ from app.external.correspondencia.router import router as masters
 from app.external.correspondencia.session_router import router as session_router
 
 configure_logging()
+logger=logging.getLogger(__name__)
 app=FastAPI(title='RRHH Sipe Sipe API',version='0.1.0')
 app.add_middleware(SafeErrorMiddleware)
 configure_cors(app,get_settings())
@@ -44,11 +46,13 @@ def health():
 
 @app.exception_handler(CorrespondenciaError)
 async def external_error(request,exc):
+    logger.warning('Correspondencia request failed code=%s path=%s',exc.code,request.url.path)
     return JSONResponse({'detail':{'code':exc.code,'message':'Consulta a Correspondencia no completada.'}},status_code=exc.status)
 
 
 @app.exception_handler(BiometricApiError)
 async def biometric_error(request,exc):
+    logger.warning('Biometric API request failed code=%s path=%s',exc.code,request.url.path)
     return JSONResponse({'detail':{'code':exc.code,'message':exc.message}},status_code=503)
 
 

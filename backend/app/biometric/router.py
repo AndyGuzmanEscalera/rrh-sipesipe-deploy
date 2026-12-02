@@ -15,7 +15,7 @@ from app.biometric.models import Device,Sync,EmployeeLink,LinkAudit,Record,Cover
 from app.biometric.service import BiometricService
 from app.biometric.storage import (ensure_device, insert_raw, raw_record_output,
                                    record_output, sync_output, validate_rows)
-from app.biometric.worker import enqueue
+from app.biometric.worker import enqueue,enqueue_photo_sync
 from app.biometric.coverage import coverage_map
 from app.biometric.sync_planner import SyncPlanner
 
@@ -57,42 +57,11 @@ def users(actor=Depends(require_permission('rrhh.read'))):
     return {'device_id':service.config.device_id,'users':result}
 
 
-@router.post('/biometric/photos/sync')
-def sync_photos(payload: PhotoSyncInput, db=Depends(get_db), actor=Depends(require_permission('rrhh.manage')),
-                client=Depends(make_client)):
-    """Sincroniza por CI vigente de Correspondencia; nunca consulta vínculos ni RAW."""
-    if payload.employee_id is not None:
-        employee = client.get_employee(payload.employee_id)
-        employees = [employee] if employee.is_active else []
-    else:
-        employees = []
-        page = 1
-        while True:
-            rows, current, pages = client.list_employees(page=page, page_size=100, is_active=True)
-            if current != page:
-                raise problem('correspondencia_pagination_invalid', 'La lista de funcionarios no es consistente.', 503)
-            employees.extend(rows)
-            if page >= pages:
-                break
-            page += 1
-            if page > 1000:
-                raise problem('correspondencia_pagination_limit', 'La lista de funcionarios excede el límite permitido.', 503)
-    service = BiometricService()
-    updated, without_document, errors = 0, [], []
-    with service.device_lock(get_engine()):
-        for employee in employees:
-            try:
-                ci = (employee.document_number or '').strip()
-                if not ci:
-                    without_document.append({'employee_id': str(employee.id), 'reason': 'missing_document_number'})
-                    continue
-                image, mime_type = service.photo(ci)
-                client.replace_employee_photo(employee.id, image, mime_type)
-                updated += 1
-            except Exception as exc:
-                errors.append({'employee_id': str(employee.id), 'code': getattr(exc, 'code', 'photo_sync_failed')})
-    return {'employees_considered': len(employees), 'updated': updated,
-            'without_document': without_document, 'errors': errors}
+@router.post('/biometric/photos/sync', status_code=202, response_model=Batch)
+def sync_photos(payload: PhotoSyncInput, db=Depends(get_db), actor=Depends(require_permission('rrhh.manage'))):
+    """Encola fotos por CI vigente; nunca consulta vínculos ni escribe RAW."""
+    return sync_output(enqueue_photo_sync(db,get_settings().biometric_device_id,
+                                           actor.id,payload.employee_id))
 
 
 @router.get('/attendance/employees/{employee_id}/photo')

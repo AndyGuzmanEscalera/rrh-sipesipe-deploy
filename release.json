@@ -1,8 +1,8 @@
 {
-  "release": "qa-8a4165e1ab6c",
-  "source_sha": "8a4165e1ab6cc57b207a1775458cdced1dfbad4f",
+  "release": "qa-c76d22e10685",
+  "source_sha": "c76d22e106854929516d15f8910f7eec7f3a84f4",
   "source_branch": "develop",
-  "build_date": "2026-12-01T23:00:52.543727+00:00",
+  "build_date": "2026-12-02T15:07:38.608866+00:00",
   "status": "validated",
-  "notes": "Validated locally: Compose config/build, disposable PostgreSQL, Alembic 0004_record_activations, API and worker healthy; no server deployment."
+  "notes": "Exact runtime validated locally: Compose build/config, disposable PostgreSQL migrated through 0004_record_activations, API and worker healthy, GET /health 200; no server deployment."
 }

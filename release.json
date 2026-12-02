@@ -1,8 +1,8 @@
 {
-  "release": "qa-74a66012c9c9",
-  "source_sha": "74a66012c9c90c6961f7dd11f8acb59f51114ab9",
+  "release": "qa-cc30dfc0e785",
+  "source_sha": "cc30dfc0e785939f01aff87f98912886f490a068",
   "source_branch": "develop",
-  "build_date": "2026-12-02T15:15:02.764779+00:00",
+  "build_date": "2026-12-02T17:03:52.658649+00:00",
   "status": "validated",
-  "notes": "Validated locally: Compose build/config, disposable PostgreSQL migrated through 0004_record_activations, API and worker healthy, GET /health 200; no server deployment."
+  "notes": "Validated locally: rebuilt exact runtime, confirmed migration 0005_special_schedule_tolerances in image and disposable PostgreSQL, API and worker healthy, GET /health 200; no server deployment."
 }

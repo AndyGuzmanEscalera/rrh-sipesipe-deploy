@@ -12,8 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.core.errors import problem
 from app.attendance.models import SpecialSchedule, SpecialScheduleAudit
-from app.attendance.evaluation_models import (DaySchedule, ExpectedEvent, EventKind,
-                                              SpecialScheduleInfo)
+from app.attendance.evaluation_models import (DaySchedule, EvaluationParameters,
+                                              ExpectedEvent, EventKind, SpecialScheduleInfo)
 
 SHIFT_SINGLE = 'single'
 SHIFT_SPLIT = 'split'
@@ -29,6 +29,10 @@ class SpecialScheduleInput(BaseModel):
     exit_time: time
     second_entry_time: time | None = None
     second_exit_time: time | None = None
+    entry_tolerance: int = Field(default=0, ge=0, le=1440)
+    exit_tolerance: int = Field(default=0, ge=0, le=1440)
+    second_entry_tolerance: int = Field(default=0, ge=0, le=1440)
+    second_exit_tolerance: int = Field(default=0, ge=0, le=1440)
     is_active: bool = True
 
 
@@ -162,13 +166,39 @@ def _snapshot(row):
             'entry_time': row.entry_time.strftime('%H:%M'), 'exit_time': row.exit_time.strftime('%H:%M'),
             'second_entry_time': row.second_entry_time.strftime('%H:%M') if row.second_entry_time else None,
             'second_exit_time': row.second_exit_time.strftime('%H:%M') if row.second_exit_time else None,
+            'entry_tolerance': row.entry_tolerance, 'exit_tolerance': row.exit_tolerance,
+            'second_entry_tolerance': row.second_entry_tolerance,
+            'second_exit_tolerance': row.second_exit_tolerance,
             'is_active': row.is_active}
 
 
 def schedule_info(row):
     return SpecialScheduleInfo(date=row.date, reason=row.reason, shift_type=row.shift_type,
                                 entry_time=row.entry_time, exit_time=row.exit_time,
-                                second_entry_time=row.second_entry_time, second_exit_time=row.second_exit_time)
+                                second_entry_time=row.second_entry_time, second_exit_time=row.second_exit_time,
+                                entry_tolerance=row.entry_tolerance, exit_tolerance=row.exit_tolerance,
+                                second_entry_tolerance=row.second_entry_tolerance,
+                                second_exit_tolerance=row.second_exit_tolerance)
+
+
+def evaluation_parameters(row, base: EvaluationParameters | None) -> EvaluationParameters | None:
+    """Return the parameter snapshot effective for an institutional schedule."""
+    if base is None:
+        return None
+    updates = {}
+    if row.entry_tolerance is not None:
+        updates['morning_entry_tolerance'] = row.entry_tolerance * 60
+    if row.shift_type == SHIFT_SINGLE:
+        if row.exit_tolerance is not None:
+            updates['afternoon_exit_tolerance'] = row.exit_tolerance * 60
+    else:
+        if row.exit_tolerance is not None:
+            updates['morning_exit_tolerance'] = row.exit_tolerance * 60
+        if row.second_entry_tolerance is not None:
+            updates['afternoon_entry_tolerance'] = row.second_entry_tolerance * 60
+        if row.second_exit_tolerance is not None:
+            updates['afternoon_exit_tolerance'] = row.second_exit_tolerance * 60
+    return base.model_copy(update=updates)
 
 
 def build_day_schedule(row, day):
@@ -197,6 +227,9 @@ def schedule_output(row):
             'exit_time': row.exit_time.strftime('%H:%M'),
             'second_entry_time': row.second_entry_time.strftime('%H:%M') if row.second_entry_time else None,
             'second_exit_time': row.second_exit_time.strftime('%H:%M') if row.second_exit_time else None,
+            'entry_tolerance': row.entry_tolerance or 0, 'exit_tolerance': row.exit_tolerance or 0,
+            'second_entry_tolerance': row.second_entry_tolerance or 0,
+            'second_exit_tolerance': row.second_exit_tolerance or 0,
             'is_active': row.is_active,
             'created_by_user_id_external': str(row.created_by_user_id_external) if row.created_by_user_id_external else None,
             'updated_by_user_id_external': str(row.updated_by_user_id_external) if row.updated_by_user_id_external else None,

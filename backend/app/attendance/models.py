@@ -60,6 +60,10 @@ class SpecialSchedule(Base):
     exit_time: Mapped[time] = mapped_column(Time)
     second_entry_time: Mapped[time | None] = mapped_column(Time)
     second_exit_time: Mapped[time | None] = mapped_column(Time)
+    entry_tolerance: Mapped[int | None] = mapped_column(Integer)
+    exit_tolerance: Mapped[int | None] = mapped_column(Integer)
+    second_entry_tolerance: Mapped[int | None] = mapped_column(Integer)
+    second_exit_tolerance: Mapped[int | None] = mapped_column(Integer)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     created_by_user_id_external: Mapped[uuid.UUID | None]
     updated_by_user_id_external: Mapped[uuid.UUID | None]
@@ -73,6 +77,9 @@ class SpecialSchedule(Base):
                         "(shift_type = 'split' AND second_entry_time IS NOT NULL AND second_exit_time IS NOT NULL)"),
         CheckConstraint("(second_entry_time IS NULL OR second_entry_time > exit_time) AND "
                         "(second_exit_time IS NULL OR second_exit_time > second_entry_time)"),
+        *(CheckConstraint(f'{key} BETWEEN 0 AND 1440') for key in (
+            'entry_tolerance', 'exit_tolerance', 'second_entry_tolerance',
+            'second_exit_tolerance')),
     )
 
 

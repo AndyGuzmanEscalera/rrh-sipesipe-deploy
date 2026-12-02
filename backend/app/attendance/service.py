@@ -109,6 +109,7 @@ class AttendanceService:
                     # La jornada institucional activa tiene prioridad global
                     # sobre la configuracion individual de ese dia.
                     schedule=special_schedules.build_day_schedule(special,day)
+                    parameters=special_schedules.evaluation_parameters(special,parameters)
                     issues=()
                 covered=bool(devices) and day<today and devices<=complete.get(day,set())
                 result=evaluate_day(employee_id,day,schedule,parameters,by_day.get(day,()),covered,self.now_fn())
@@ -209,6 +210,7 @@ class AttendanceService:
                 # La jornada institucional activa tiene prioridad global sobre
                 # la jornada temporal de consulta y sobre el turno configurado.
                 schedule = special_schedules.build_day_schedule(special, day)
+                values = special_schedules.evaluation_parameters(special, values)
                 issues = ()
             covered = bool(devices) and day < today and devices <= complete.get(day, set())
             result = evaluate_day(employee_id, day, schedule, values, by_day.get(day, ()), covered, now)

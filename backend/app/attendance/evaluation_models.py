@@ -180,6 +180,10 @@ class SpecialScheduleInfo(FrozenModel):
     exit_time: time
     second_entry_time: time | None = None
     second_exit_time: time | None = None
+    entry_tolerance: int | None = None
+    exit_tolerance: int | None = None
+    second_entry_tolerance: int | None = None
+    second_exit_tolerance: int | None = None
 
 
 class DailyEvaluation(FrozenModel):

@@ -3,6 +3,6 @@
   "source_sha": "8a4165e1ab6cc57b207a1775458cdced1dfbad4f",
   "source_branch": "develop",
   "build_date": "2026-12-01T23:00:52.543727+00:00",
-  "status": "prepared",
-  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; exact committed runtime; local validation required; no server deployment."
+  "status": "validated",
+  "notes": "Validated locally: Compose config/build, disposable PostgreSQL, Alembic 0004_record_activations, API and worker healthy; no server deployment."
 }

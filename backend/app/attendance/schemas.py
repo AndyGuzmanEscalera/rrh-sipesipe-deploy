@@ -21,9 +21,9 @@ class DateRange(BaseModel):
 class ParametersInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     morning_entry_tolerance: int = Field(ge=0, le=86400, strict=True)
-    morning_exit_tolerance: int = Field(ge=0, le=86400, strict=True)
+    morning_exit_tolerance: int = Field(default=0, ge=0, le=0, strict=True)
     afternoon_entry_tolerance: int = Field(ge=0, le=86400, strict=True)
-    afternoon_exit_tolerance: int = Field(ge=0, le=86400, strict=True)
+    afternoon_exit_tolerance: int = Field(default=0, ge=0, le=0, strict=True)
     minimum_return_interval: int = Field(ge=0, le=86400, strict=True)
     duplicate_window: int = Field(ge=0, le=86400, strict=True)
 

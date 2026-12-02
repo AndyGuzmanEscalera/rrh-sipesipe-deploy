@@ -23,9 +23,9 @@ def parameters_output(row):
     keys=ParametersInput.model_fields
     if row is None:
         return {**{key:None for key in keys},'configured':False,'unit':'seconds','updated_at':None}
-    return {**{key:getattr(row,key) for key in keys},'configured':all(getattr(row,key) is not None for key in keys),
+    return {**{key:(0 if 'exit_tolerance' in key else getattr(row,key)) for key in keys},'configured':all(getattr(row,key) is not None for key in keys if 'exit_tolerance' not in key),
         'unit':'seconds','updated_at':row.updated_at,'id':row.id,'valid_from':row.valid_from,'valid_to':row.valid_to,
-        'exit_tolerance_semantics':row.exit_tolerance_semantics}
+        'exit_tolerance_semantics':None}
 
 
 def add_revision(db,payload,actor_id):

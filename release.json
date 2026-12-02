@@ -1,8 +1,8 @@
 {
-  "release": "qa-cc30dfc0e785",
-  "source_sha": "cc30dfc0e785939f01aff87f98912886f490a068",
+  "release": "qa-d21b8aa5ba38",
+  "source_sha": "d21b8aa5ba3891c9b3b30277ce1fd6a11c3014fa",
   "source_branch": "develop",
-  "build_date": "2026-12-02T17:03:52.658649+00:00",
+  "build_date": "2026-12-02T16:12:07.426261-04:00",
   "status": "validated",
-  "notes": "Validated locally: rebuilt exact runtime, confirmed migration 0005_special_schedule_tolerances in image and disposable PostgreSQL, API and worker healthy, GET /health 200; no server deployment."
+  "notes": "Exact SOURCE runtime. Local Docker Compose validated upgrade from 0005_special_schedule_tolerances to 0006_shift_management, Alembic check, healthy API/worker/PostgreSQL, HTTP 200 on /health and shift endpoints in OpenAPI. Isolated test stack only."
 }

@@ -101,6 +101,7 @@ class DaySchedule(FrozenModel):
     # motor rechaza los horarios nocturnos: solo la jornada de varios dias
     # la activa de forma deliberada.
     cross_day: bool = False
+    entry_tolerances: tuple[int, ...] = ()
 
     @model_validator(mode="after")
     def coherent_schedule(self):
@@ -129,7 +130,7 @@ class EvaluationParameters(FrozenModel):
     duplicate_window: int = Field(ge=0, le=86400, strict=True)
 
     def tolerance(self, kind):
-        return getattr(self, {EventKind.FINAL_EXIT: "afternoon_exit_tolerance"}.get(kind, kind.value + "_tolerance"))
+        return getattr(self, kind.value + "_tolerance") if kind.is_entry else 0
 
 
 class Suggestion(FrozenModel):
@@ -318,7 +319,7 @@ class IndividualReport(FrozenModel):
     current_shift: ShiftDefinition | None = None
     biometric_coverage: str = "unknown"
     pending_configuration: tuple[str, ...] = ()
-    pending_policies: tuple[str, ...] = ("absence_policy", "overtime_policy", "exit_tolerance_semantics")
+    pending_policies: tuple[str, ...] = ("absence_policy", "overtime_policy")
     summary: PeriodSummary | None = None
     days: tuple[DailyEvaluation, ...] = ()
     configured_shift_names: tuple[str, ...] = ()

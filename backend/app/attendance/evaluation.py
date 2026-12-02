@@ -111,7 +111,13 @@ def _units_and_duplicates(marks, events, window):
 
 
 def select_principal_marks(units, events, *, allow_early_final=True):
-    """Asocia las marcas a los eventos esperados con mínima desviación temporal."""
+    """Asocia marcas sin convertir una entrada temprana en atraso.
+
+    Para entradas se conserva la primera marca válida del evento. Las salidas
+    mantienen la asociación temporal más cercana (y la salida final conserva
+    su regla explícita). La reconstrucción de salidas intermedias conserva las
+    asociaciones históricas fuera de la ventana estrecha del evento.
+    """
     selected = {}
     used = set()
     final_event = next((event for event in events if event.kind is EventKind.FINAL_EXIT), None)
@@ -147,10 +153,13 @@ def select_principal_marks(units, events, *, allow_early_final=True):
         options = []
         for event_indexes in combinations(range(len(pending_events)), count):
             for candidate_indexes in combinations(range(len(candidates)), count):
+                pairs = [(pending_events[event_index], candidates[candidate_index][1])
+                         for event_index, candidate_index in zip(event_indexes, candidate_indexes)]
                 distance = sum(abs((candidates[candidate_index][1].timestamp -
                                     pending_events[event_index].expected_at).total_seconds())
                                for event_index, candidate_index in zip(event_indexes, candidate_indexes))
-                options.append(((distance, event_indexes, candidate_indexes), event_indexes, candidate_indexes))
+                options.append(((distance, event_indexes, candidate_indexes),
+                                event_indexes, candidate_indexes))
         if options:
             _, event_indexes, candidate_indexes = min(options, key=lambda item: item[0])
             best = (event_indexes, candidate_indexes)
@@ -161,6 +170,26 @@ def select_principal_marks(units, events, *, allow_early_final=True):
             unit_index, mark = candidates[candidate_index]
             selected[pending_events[event_index].kind] = mark
             used.add(unit_index)
+
+    # La asociación histórica usa cercanía temporal para reconstruir jornadas,
+    # pero una entrada temprana válida que quedó adicional no puede convertirse
+    # en atraso por una marca posterior más cercana al horario.  Ajustamos sólo
+    # ese caso sin alterar salidas, retornos ni la selección de jornada.
+    for event in pending_events:
+        if not event.kind.is_entry or event.kind not in selected:
+            continue
+        current = selected[event.kind]
+        replacement = next(((index, unit[0]) for index, unit in enumerate(units)
+                            if index not in used and len(unit) == 1
+                            and event.window_start <= unit[0].timestamp <= event.window_end
+                            and unit[0].timestamp < current.timestamp), None)
+        if replacement is None:
+            continue
+        current_index = next(index for index, unit in enumerate(units)
+                             if any(mark.record_id == current.record_id for mark in unit))
+        used.remove(current_index)
+        used.add(replacement[0])
+        selected[event.kind] = replacement[1]
 
     additional = []
     for index, unit in enumerate(units):
@@ -351,15 +380,18 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
 
     early_seconds = None
     gross_early_seconds = None
-    final_mark = selected.get(EventKind.FINAL_EXIT)
-    if final_mark is not None and final_event is not None:
-        tolerance = parameters.tolerance(EventKind.FINAL_EXIT)
-        gross_early_seconds = max(0, int((final_event.expected_at - final_mark.timestamp).total_seconds()))
-        early_seconds = _deviation_before(final_event.expected_at, final_mark.timestamp, tolerance)
-        if _minutes(early_seconds) > 0:
+    for event in events:
+        mark = selected.get(event.kind)
+        if mark is None or event.kind.is_entry:
+            continue
+        early = _deviation_before(event.expected_at, mark.timestamp, 0)
+        if early or event.kind is EventKind.FINAL_EXIT:
+            early_seconds = (early_seconds or 0) + early
+        gross_early_seconds = early_seconds
+        if _minutes(early) > 0:
             incidents.append(_incident(IncidentType.EARLY_EXIT, Severity.OBSERVATION,
-                f"Salida anticipada: {_minutes(early_seconds)} min.", (final_mark,), early_seconds,
-                EventKind.FINAL_EXIT))
+                f"Salida anticipada: {_minutes(early)} min.", (mark,), early, event.kind))
+    final_mark = selected.get(EventKind.FINAL_EXIT)
 
     overtime_seconds = None
     if final_mark is not None and final_event is not None:

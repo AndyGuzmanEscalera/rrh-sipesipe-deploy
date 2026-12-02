@@ -3,7 +3,7 @@
 ## Entrega y trazabilidad
 
 SOURCE: https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api, develop.
-SHA promovido: f5affb69a1777289ab6f4fd8d27ae259b41895d1.
+SHA promovido: d21b8aa5ba3891c9b3b30277ce1fd6a11c3014fa.
 DEPLOY: https://github.com/AndyGuzmanEscalera/rrh-sipesipe-deploy, main.
 El repositorio propuesto inicialmente rrhh-sipe-sipe-api-deploy se creó vacío
 antes del cambio de nombre solicitado; no recibe runtime ni push de esta entrega.
@@ -13,6 +13,32 @@ Estructura: .env.example, .gitignore, .gitattributes, docker-compose.yml,
 release.json, backend/{Dockerfile,.dockerignore,requirements.txt,app/,alembic/,
 alembic.ini}, scripts/{prepare_deploy.py,operations.py,preflight.sh,deploy.sh,
 healthcheck.sh,rollback.sh}, docs/OPERACION.md y tests operativos propios.
+
+## Actualización de Turnos
+
+El manifiesto registra `qa-d21b8aa5ba38` como `validated`. Docker Compose
+validó el runtime exacto en un proyecto desechable. PostgreSQL subió de
+`0005_special_schedule_tolerances` a `0006_shift_management`. `alembic check`
+confirmó el esquema. La API, el worker y PostgreSQL quedaron healthy, y
+`GET /health` devolvió HTTP 200. OpenAPI incluyó los endpoints de Turnos y
+vigencias. La suite de API ejecutó 284 pruebas en PostgreSQL aislado.
+
+Desde el checkout existente en Debian, con el `.env` ya configurado:
+
+```bash
+git switch main
+git fetch origin main
+git merge --ff-only origin/main
+bash scripts/preflight.sh
+python3 -B scripts/operations.py migrate --confirm-migrations
+bash scripts/deploy.sh
+bash scripts/healthcheck.sh
+python3 -B scripts/operations.py status
+```
+
+La migración crea el respaldo privado de la base existente antes de actualizarla.
+La revisión 0006 añade tolerancias de entrada por jornada y tablas de auditoría.
+Los valores históricos de tolerancia de salida se conservan en PostgreSQL.
 
 ## Entorno privado
 

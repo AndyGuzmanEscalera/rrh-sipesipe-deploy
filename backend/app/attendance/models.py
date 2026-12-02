@@ -1,6 +1,6 @@
 import uuid
 from datetime import date, datetime, time
-from sqlalchemy import String, Date, DateTime, Time, Integer, Boolean, CheckConstraint, func
+from sqlalchemy import String, Date, DateTime, Time, Integer, Boolean, CheckConstraint, Index, func, ForeignKey, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
@@ -71,6 +71,7 @@ class SpecialSchedule(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                  onupdate=func.now())
     __table_args__ = (
+        Index('uq_special_schedule_active_date', 'date', unique=True, postgresql_where=text('is_active')),
         CheckConstraint("shift_type IN ('single','split')"),
         CheckConstraint('exit_time > entry_time'),
         CheckConstraint("(shift_type = 'single' AND second_entry_time IS NULL AND second_exit_time IS NULL) OR "
@@ -103,7 +104,10 @@ class RecordActivation(Base):
     """
     __tablename__ = 'attendance_record_activations'
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    record_id: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    record_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey('biometric_records.record_id', name='fk_record_activation_record',
+                               ondelete='CASCADE'), index=True)
+    __table_args__ = (UniqueConstraint('record_id', name='uq_record_activation_record'),)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     reason: Mapped[str | None] = mapped_column(String(300))
     decided_by_user_id_external: Mapped[uuid.UUID | None]

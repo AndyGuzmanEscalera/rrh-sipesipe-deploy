@@ -1,34 +1,29 @@
-from datetime import datetime
-from sqlalchemy import select, or_
-from app.shifts.models import Shift,Segment,Assignment,CalendarDay
-from app.attendance.evaluation_models import DaySchedule,ExpectedEvent,EventKind
+from datetime import datetime, time, timedelta
+
+from sqlalchemy import or_, select
+
+from app.attendance.evaluation_models import DaySchedule, EvaluationParameters, EventKind, ExpectedEvent
+from app.shifts.models import Assignment, CalendarDay, Segment, Shift
 
 
 def active_on(row, day):
-    return row.valid_from<=day and (row.valid_to is None or day<=row.valid_to)
+    return row.valid_from <= day and (row.valid_to is None or day <= row.valid_to)
+
+
+def workday_event(day, kind, clock):
+    moment = datetime.combine(day, clock)
+    return ExpectedEvent(kind=kind, expected_at=moment,
+                         window_start=max(datetime.combine(day, time.min), moment - timedelta(hours=4)),
+                         window_end=min(datetime.combine(day, time(23, 59, 59)), moment + timedelta(hours=4)))
 
 
 class ShiftRepository:
-    def __init__(self,db):
-        self.db=db
+    def __init__(self, db):
+        self.db = db
 
     def schedule(self, employee_id, day):
-        calendar=self.db.scalar(select(CalendarDay).where(CalendarDay.funcionario_id_external==employee_id,
-            CalendarDay.date==day))
-        if calendar is None:
-            return None,('confirmed_work_calendar',)
-        if not calendar.is_working:
-            return DaySchedule(day=day,shift_id='nonworking',name='Día no laborable confirmado'),()
-        assignments=list(self.db.scalars(select(Assignment).where(Assignment.funcionario_id_external==employee_id,
-            Assignment.valid_from<=day,or_(Assignment.valid_to.is_(None),Assignment.valid_to>=day))))
-        if len(assignments)!=1:
-            return None,('employee_shift_source',)
-        shift=self.db.get(Shift,assignments[0].shift_id)
-        if shift is None or not active_on(shift,day):
-            return None,('employee_shift_source',)
-        # is_active is a catalog flag, not a retroactive historical cancellation.
-        segments = tuple(self.db.scalars(select(Segment).where(Segment.shift_id==shift.id).order_by(Segment.sequence)))
-        return self._schedule_for(day, shift, segments)
+        schedules, _ = self.report_schedules(employee_id, [day])
+        return schedules[day]
 
     def report_schedules(self, employee_id, dates):
         start, end = dates[0], dates[-1]
@@ -40,39 +35,66 @@ class ShiftRepository:
         ids = {assignment.shift_id for assignment in assignments}
         shifts = {row.id: row for row in self.db.scalars(select(Shift).where(Shift.id.in_(ids)))}
         segments_by_shift = {}
-        for segment in self.db.scalars(select(Segment).where(Segment.shift_id.in_(ids)).order_by(Segment.sequence)):
+        for segment in self.db.scalars(select(Segment).where(
+                Segment.shift_id.in_(ids), Segment.valid_from <= end,
+                or_(Segment.valid_to.is_(None), Segment.valid_to >= start)).order_by(Segment.sequence)):
             segments_by_shift.setdefault(segment.shift_id, []).append(segment)
+
         result = {}
+        configured_names = {}
         for day in dates:
             entry = calendar.get(day)
             active = [row for row in assignments if active_on(row, day)]
             shift = shifts.get(active[0].shift_id) if len(active) == 1 else None
-            if entry is None:
-                result[day] = None, ('confirmed_work_calendar',)
-            elif not entry.is_working:
+            blocks = ()
+            if shift is not None and active_on(shift, day):
+                blocks = tuple(block for block in segments_by_shift.get(shift.id, ()) if active_on(block, day))
+                name = (blocks[0].schedule_name if blocks else None) or shift.name
+                configured_names[name] = None
+            if entry is not None and not entry.is_working:
                 result[day] = DaySchedule(day=day, shift_id='nonworking', name='Día no laborable confirmado'), ()
-            elif shift is None or not active_on(shift, day):
+            elif not blocks:
                 result[day] = None, ('employee_shift_source',)
             else:
-                result[day] = self._schedule_for(day, shift, segments_by_shift.get(shift.id, ()))
-        return result, tuple(dict.fromkeys(shift.name for shift in shifts.values()
-                                          if shift.valid_from <= end and (shift.valid_to is None or shift.valid_to >= start)))
+                result[day] = self._schedule_for(day, shift, name, blocks)
+        return result, tuple(configured_names)
 
     @staticmethod
-    def _schedule_for(day, shift, configured_segments):
-        segments = [segment for segment in configured_segments if active_on(segment, day)]
-        if not segments or any(s.ends_next_day for s in segments):
-            return None,('overnight_shift_policy',) if segments else ('employee_shift_source',)
+    def _schedule_for(day, shift, name, segments):
+        if any(segment.ends_next_day for segment in segments):
+            return None, ('overnight_shift_policy',)
         try:
-            events=[]
+            events = []
             for segment in segments:
-                for key,expected in ((segment.entry_kind,segment.start_time),(segment.exit_kind,segment.end_time)):
-                    lower,upper=shift.windows[key]
-                    from datetime import time
-                    lower=time.fromisoformat(lower) if isinstance(lower,str) else lower
-                    upper=time.fromisoformat(upper) if isinstance(upper,str) else upper
-                    events.append(ExpectedEvent(kind=EventKind(key),expected_at=datetime.combine(day,expected),
-                        window_start=datetime.combine(day,lower),window_end=datetime.combine(day,upper)))
-            return DaySchedule(day=day,shift_id=str(shift.id),name=shift.name,events=tuple(events)),()
-        except (ValueError,KeyError):
-            return None,('association_windows',)
+                for key, clock in ((segment.entry_kind, segment.start_time),
+                                   (segment.exit_kind, segment.end_time)):
+                    kind = EventKind(key)
+                    if segment.entry_tolerance is None:
+                        lower, upper = (datetime.combine(day, time.fromisoformat(value) if isinstance(value, str) else value)
+                                        for value in shift.windows[key])
+                        events.append(ExpectedEvent(kind=kind, expected_at=datetime.combine(day, clock),
+                                                    window_start=lower, window_end=upper))
+                    else:
+                        events.append(workday_event(day, kind, clock))
+            tolerances = tuple(segment.entry_tolerance for segment in segments) if all(
+                segment.entry_tolerance is not None for segment in segments) else ()
+            return DaySchedule(day=day, shift_id=str(shift.id), name=name,
+                               events=tuple(events), entry_tolerances=tolerances), ()
+        except (ValueError, KeyError):
+            return None, ('association_windows',)
+
+
+def effective_parameters(schedule, base, tolerances=None):
+    if tolerances is None:
+        tolerances = schedule.entry_tolerances if schedule else ()
+    if base is None and not tolerances:
+        return None
+    values = dict(morning_entry_tolerance=0, afternoon_entry_tolerance=0,
+                  minimum_return_interval=0, duplicate_window=0)
+    if base is not None:
+        values.update(base.model_dump())
+    values.update(morning_exit_tolerance=0, afternoon_exit_tolerance=0)
+    for name, minutes in zip(('morning_entry_tolerance', 'afternoon_entry_tolerance'), tolerances):
+        if minutes is not None:
+            values[name] = minutes * 60
+    return EvaluationParameters(**values)

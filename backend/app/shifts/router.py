@@ -5,21 +5,25 @@ from sqlalchemy import select,or_
 from app.core.security import require_permission,make_client
 from app.core.errors import problem
 from app.db.session import get_db
-from app.shifts.models import Shift,Segment,Assignment,CalendarDay
+from app.shifts.models import Shift,Segment,Assignment,CalendarDay,ShiftAudit,AssignmentAudit
 from app.shifts.schemas import ShiftInput,AssignmentInput,CalendarInput
 from app.core.clock import local_today
 from pydantic import BaseModel
+from app.shifts import management
 
 router=APIRouter(prefix='/rrhh',tags=['shifts'])
 
 
 @router.get('/work-shifts')
-def list_shifts(db=Depends(get_db),actor=Depends(require_permission('rrhh.read'))):
-    return list(db.scalars(select(Shift).order_by(Shift.valid_from)))
+def list_shifts(q:str|None=None,active:bool|None=None,db=Depends(get_db),
+                actor=Depends(require_permission('rrhh.read'))):
+    return management.shift_catalog(db, q, active)
 
 
 @router.post('/work-shifts',status_code=201)
-def create_shift(payload:ShiftInput,db=Depends(get_db),actor=Depends(require_permission('rrhh.manage'))):
+def create_shift(payload:management.ManagedShiftInput | ShiftInput,db=Depends(get_db),actor=Depends(require_permission('rrhh.manage'))):
+    if isinstance(payload, management.ManagedShiftInput):
+        return management.save_shift(db, payload, actor.id)
     row=Shift(**payload.model_dump(exclude={'segments','windows'}),
         windows=payload.model_dump(mode='json')['windows'])
     db.add(row); db.flush()
@@ -28,6 +32,41 @@ def create_shift(payload:ShiftInput,db=Depends(get_db),actor=Depends(require_per
     db.commit()
     return row
 
+
+
+@router.put('/work-shifts/{shift_id}')
+def update_shift(shift_id:uuid.UUID,payload:management.ManagedShiftInput,db=Depends(get_db),
+                 actor=Depends(require_permission('rrhh.manage'))):
+    return management.save_shift(db, payload, actor.id, shift_id)
+
+
+@router.post('/work-shifts/{shift_id}/state')
+def shift_state(shift_id:uuid.UUID,payload:management.ShiftState,db=Depends(get_db),
+                actor=Depends(require_permission('rrhh.manage'))):
+    return management.set_shift_active(db, shift_id, payload.is_active, actor.id)
+
+
+@router.get('/work-shifts/{shift_id}/history')
+def shift_history(shift_id:uuid.UUID,db=Depends(get_db),actor=Depends(require_permission('rrhh.read'))):
+    management.get_shift(db, shift_id)
+    return list(db.scalars(select(ShiftAudit).where(ShiftAudit.shift_id == shift_id)
+                           .order_by(ShiftAudit.created_at.desc())))
+
+
+@router.get('/employee-shift-assignments')
+def assignments_in_period(date_from:date,date_to:date,db=Depends(get_db),
+                          actor=Depends(require_permission('rrhh.read'))):
+    if date_to < date_from or (date_to - date_from).days > 366:
+        raise problem('invalid_report_range', 'Seleccione un rango válido de hasta 367 días.', 422)
+    return list(db.scalars(select(Assignment).where(*management.overlaps(date_from, date_to))))
+
+
+@router.put('/employee-shift-assignments/{employee_id}')
+def replace_assignment(employee_id:uuid.UUID,payload:management.ChangeAssignment,db=Depends(get_db),
+                       actor=Depends(require_permission('rrhh.manage')),client=Depends(make_client)):
+    client.get_employee(employee_id)
+    management.change_assignment(db, employee_id, payload, actor.id)
+    return {'saved': True}
 
 @router.post('/employee-shift-assignments',status_code=201)
 def assign(payload:AssignmentInput,db=Depends(get_db),actor=Depends(require_permission('rrhh.manage')),
@@ -53,6 +92,13 @@ def assign(payload:AssignmentInput,db=Depends(get_db),actor=Depends(require_perm
 @router.get('/employee-shift-assignments/{employee_id}')
 def assignments(employee_id:uuid.UUID,db=Depends(get_db),actor=Depends(require_permission('rrhh.read'))):
     return list(db.scalars(select(Assignment).where(Assignment.funcionario_id_external==employee_id).order_by(Assignment.valid_from)))
+
+
+@router.get('/employee-shift-assignments/{employee_id}/history')
+def assignment_history(employee_id:uuid.UUID,db=Depends(get_db),
+                       actor=Depends(require_permission('rrhh.read'))):
+    return list(db.scalars(select(AssignmentAudit).where(AssignmentAudit.funcionario_id_external == employee_id)
+                           .order_by(AssignmentAudit.created_at.desc())))
 
 
 class CloseAssignment(BaseModel):

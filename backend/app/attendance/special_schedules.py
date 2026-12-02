@@ -1,19 +1,19 @@
 """Institutional calendar: special schedules (jornadas especiales) per date.
 
 The institutional rule is simple and explicit: an active special schedule for a
-date always wins over the individual report configuration (jornada temporal) and
-over the individual's configured shift for that same date. The reason is shown
+date takes precedence over the employee shift in effect on that date. The reason is shown
 in the day detail and it never counts as a penalty.
 """
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timezone
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.core.errors import problem
 from app.attendance.models import SpecialSchedule, SpecialScheduleAudit
 from app.attendance.evaluation_models import (DaySchedule, EvaluationParameters,
-                                              ExpectedEvent, EventKind, SpecialScheduleInfo)
+                                              EventKind, SpecialScheduleInfo)
+from app.shifts.repository import effective_parameters, workday_event
 
 SHIFT_SINGLE = 'single'
 SHIFT_SPLIT = 'split'
@@ -29,10 +29,10 @@ class SpecialScheduleInput(BaseModel):
     exit_time: time
     second_entry_time: time | None = None
     second_exit_time: time | None = None
-    entry_tolerance: int = Field(default=0, ge=0, le=1440)
-    exit_tolerance: int = Field(default=0, ge=0, le=1440)
-    second_entry_tolerance: int = Field(default=0, ge=0, le=1440)
-    second_exit_tolerance: int = Field(default=0, ge=0, le=1440)
+    entry_tolerance: int = Field(default=0, strict=True, ge=0, le=1440)
+    exit_tolerance: int = Field(default=0, strict=True, ge=0, le=0)
+    second_entry_tolerance: int = Field(default=0, strict=True, ge=0, le=1440)
+    second_exit_tolerance: int = Field(default=0, strict=True, ge=0, le=0)
     is_active: bool = True
 
 
@@ -55,6 +55,9 @@ def _validate(payload):
         if payload.second_entry_time is None or payload.second_exit_time is None:
             raise problem('invalid_special_schedule',
                           'Una jornada de dos turnos exige segundo ingreso y segunda salida.', 422)
+    clocks = (payload.entry_time, payload.exit_time, payload.second_entry_time, payload.second_exit_time)
+    if any(clock is not None and (clock.tzinfo or clock.second or clock.microsecond) for clock in clocks):
+        raise problem('invalid_special_schedule', 'Use horas locales en formato HH:mm.', 422)
     if payload.exit_time <= payload.entry_time:
         raise problem('invalid_special_schedule', 'La salida debe ser posterior al ingreso.', 422)
     if payload.second_entry_time is not None and payload.second_entry_time <= payload.exit_time:
@@ -92,7 +95,7 @@ def get_schedule(db, schedule_id):
 
 def create_schedule(db, payload, actor_id):
     _validate(payload)
-    data = payload.model_dump()
+    data = payload.model_dump(exclude={'exit_tolerance', 'second_exit_tolerance'})
     row = SpecialSchedule(**data, created_by_user_id_external=actor_id,
                            updated_by_user_id_external=actor_id)
     db.add(row)
@@ -111,7 +114,7 @@ def update_schedule(db, schedule_id, payload, actor_id):
     row = get_schedule(db, schedule_id)
     _validate(payload)
     before = _snapshot(row)
-    data = payload.model_dump()
+    data = payload.model_dump(exclude={'exit_tolerance', 'second_exit_tolerance'})
     for key, value in data.items():
         setattr(row, key, value)
     row.updated_by_user_id_external = actor_id
@@ -176,29 +179,17 @@ def schedule_info(row):
     return SpecialScheduleInfo(date=row.date, reason=row.reason, shift_type=row.shift_type,
                                 entry_time=row.entry_time, exit_time=row.exit_time,
                                 second_entry_time=row.second_entry_time, second_exit_time=row.second_exit_time,
-                                entry_tolerance=row.entry_tolerance, exit_tolerance=row.exit_tolerance,
+                                entry_tolerance=row.entry_tolerance, exit_tolerance=0,
                                 second_entry_tolerance=row.second_entry_tolerance,
-                                second_exit_tolerance=row.second_exit_tolerance)
+                                second_exit_tolerance=0)
 
 
 def evaluation_parameters(row, base: EvaluationParameters | None) -> EvaluationParameters | None:
     """Return the parameter snapshot effective for an institutional schedule."""
-    if base is None:
-        return None
-    updates = {}
-    if row.entry_tolerance is not None:
-        updates['morning_entry_tolerance'] = row.entry_tolerance * 60
-    if row.shift_type == SHIFT_SINGLE:
-        if row.exit_tolerance is not None:
-            updates['afternoon_exit_tolerance'] = row.exit_tolerance * 60
-    else:
-        if row.exit_tolerance is not None:
-            updates['morning_exit_tolerance'] = row.exit_tolerance * 60
-        if row.second_entry_tolerance is not None:
-            updates['afternoon_entry_tolerance'] = row.second_entry_tolerance * 60
-        if row.second_exit_tolerance is not None:
-            updates['afternoon_exit_tolerance'] = row.second_exit_tolerance * 60
-    return base.model_copy(update=updates)
+    tolerances = (row.entry_tolerance,)
+    if row.shift_type == SHIFT_SPLIT:
+        tolerances += (row.second_entry_tolerance,)
+    return effective_parameters(None, base, tolerances)
 
 
 def build_day_schedule(row, day):
@@ -210,13 +201,7 @@ def build_day_schedule(row, day):
         kinds = (EventKind.MORNING_ENTRY, EventKind.MORNING_EXIT,
                  EventKind.AFTERNOON_ENTRY, EventKind.FINAL_EXIT)
         clocks = (row.entry_time, row.exit_time, row.second_entry_time, row.second_exit_time)
-    day_start = datetime.combine(day, time.min)
-    day_end = datetime.combine(day, time(23, 59, 59))
-    events = tuple(
-        ExpectedEvent(kind=kind, expected_at=datetime.combine(day, clock),
-                      window_start=max(day_start, datetime.combine(day, clock) - timedelta(hours=4)),
-                      window_end=min(day_end, datetime.combine(day, clock) + timedelta(hours=4)))
-        for kind, clock in zip(kinds, clocks))
+    events = tuple(workday_event(day, kind, clock) for kind, clock in zip(kinds, clocks))
     name = 'Jornada institucional (1 turno)' if row.shift_type == SHIFT_SINGLE else 'Jornada institucional (2 turnos)'
     return DaySchedule(day=day, shift_id=f'special-{row.id}', name=name, events=events)
 
@@ -227,9 +212,9 @@ def schedule_output(row):
             'exit_time': row.exit_time.strftime('%H:%M'),
             'second_entry_time': row.second_entry_time.strftime('%H:%M') if row.second_entry_time else None,
             'second_exit_time': row.second_exit_time.strftime('%H:%M') if row.second_exit_time else None,
-            'entry_tolerance': row.entry_tolerance or 0, 'exit_tolerance': row.exit_tolerance or 0,
+            'entry_tolerance': row.entry_tolerance or 0, 'exit_tolerance': 0,
             'second_entry_tolerance': row.second_entry_tolerance or 0,
-            'second_exit_tolerance': row.second_exit_tolerance or 0,
+            'second_exit_tolerance': 0,
             'is_active': row.is_active,
             'created_by_user_id_external': str(row.created_by_user_id_external) if row.created_by_user_id_external else None,
             'updated_by_user_id_external': str(row.updated_by_user_id_external) if row.updated_by_user_id_external else None,

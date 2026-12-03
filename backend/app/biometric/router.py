@@ -213,10 +213,18 @@ def raw_records(from_date: date | None = None, to_date: date | None = None,
         query = query.where(Record.date >= from_date)
     if to_date is not None:
         query = query.where(Record.date <= to_date)
-    for column, value in ((Record.biometric_user_id, user_id), (Record.device_id, device_id),
-                          (Record.source, source), (Record.import_batch_id, batch_id)):
-        if value is not None:
-            query = query.where(column == value)
+    if user_id is not None:
+    query = query.where(
+        func.trim(Record.biometric_user_id) == user_id.strip()
+    )
+
+for column, value in (
+    (Record.device_id, device_id),
+    (Record.source, source),
+    (Record.import_batch_id, batch_id)
+):
+    if value is not None:
+        query = query.where(column == value)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Record.timestamp.desc(), Record.record_id).offset(offset).limit(limit))
     return {'records': [raw_record_output(row) for row in rows], 'total': total, 'limit': limit, 'offset': offset}

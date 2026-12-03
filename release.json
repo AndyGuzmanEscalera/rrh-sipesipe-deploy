@@ -1,8 +1,8 @@
 {
-  "release": "qa-99e4b0daf503",
-  "source_sha": "99e4b0daf5033385b79a07d24053662caa7404dc",
+  "release": "qa-260f60f50493",
+  "source_sha": "260f60f50493e5a8f2126852927cb109ff3b69c6",
   "source_branch": "develop",
-  "build_date": "2026-12-03T11:46:41.7957475-04:00",
-  "status": "validated",
-  "notes": "Docker Compose QA: PostgreSQL, API and worker healthy; /health returned ok."
+  "build_date": "2026-12-03T16:50:00.873044+00:00",
+  "status": "prepared",
+  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; exact committed runtime; local validation required; no server deployment."
 }

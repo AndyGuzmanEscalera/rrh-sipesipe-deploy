@@ -61,7 +61,7 @@ def insert_raw(db, device_id, rows, source, *, batch_id=None, source_file_name=N
         record = attendance_record(SimpleNamespace(**value.model_dump()), device_id)
         stamp = value.timestamp
         batch.append(dict(id=uuid.uuid4(), record_id=record['record_id'], device_id=device_id,
-            biometric_user_id=value.user_id, funcionario_id_external=links.get(value.user_id), timestamp=stamp,
+            biometric_user_id=value.user_id.strip(), funcionario_id_external=links.get(value.user_id), timestamp=stamp,
             date=stamp.date(), time=stamp.time(), status_raw=value.status, punch_raw=value.punch,
             uid_raw=value.uid, source=source, raw_payload=raw, import_batch_id=batch_id,
             source_file_name=source_file_name))

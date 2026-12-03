@@ -143,7 +143,7 @@ class AttendanceService:
             summary=period_summary(days) if days else None)
         return report
 
-    def report_range(self, employee_id, start, end):
+    def report_range(self, employee_id, start, end, *, shift_id=None):
         if not start or not end or not start <= end < date.max or (end - start).days > 366:
             raise problem('invalid_report_range', 'Seleccione un rango válido de hasta 367 días.', 422)
         employee = self.client.get_employee(employee_id)
@@ -163,7 +163,10 @@ class AttendanceService:
         excluded_by_day = {}
         for record in excluded:
             excluded_by_day.setdefault(record.timestamp.date(), []).append(record.record_id)
-        schedules, configured_shifts = self.shifts.report_schedules(employee_id, dates)
+        if shift_id is None:
+            schedules, configured_shifts = self.shifts.report_schedules(employee_id, dates)
+        else:
+            schedules, configured_shifts = self.shifts.template_schedules(shift_id, dates)
         parameters = self.repository.report_parameters(dates)
         devices, complete = self.repository.report_coverage(employee_id, start, end, document)
         today = self.today_fn()

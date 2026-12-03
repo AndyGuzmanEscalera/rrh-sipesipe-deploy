@@ -3,6 +3,8 @@ from datetime import datetime, time, timedelta
 from sqlalchemy import or_, select
 
 from app.attendance.evaluation_models import DaySchedule, EvaluationParameters, EventKind, ExpectedEvent
+from app.core.errors import problem
+from app.shifts.management import get_shift
 from app.shifts.models import Assignment, CalendarDay, Segment, Shift
 
 
@@ -24,6 +26,22 @@ class ShiftRepository:
     def schedule(self, employee_id, day):
         schedules, _ = self.report_schedules(employee_id, [day])
         return schedules[day]
+
+    def template_schedules(self, shift_id, dates):
+        shift = get_shift(self.db, shift_id)
+        if not shift.is_active:
+            raise problem('inactive_shift', 'Seleccione un turno activo.', 422)
+        blocks = {}
+        for segment in self.db.scalars(select(Segment).where(Segment.shift_id == shift_id)
+                                       .order_by(Segment.valid_from.desc(), Segment.sequence)):
+            blocks.setdefault(segment.sequence, segment)
+        latest = next((segment for segment in blocks.values() if segment.schedule_name is not None), None)
+        segments = tuple(segment for _, segment in sorted(blocks.items())
+                         if latest is None or segment.valid_from == latest.valid_from)
+        if not segments:
+            raise problem('empty_shift', 'El turno no tiene un horario configurado.', 422)
+        return ({day: self._schedule_for(day, shift, shift.name, segments) for day in dates},
+                (shift.name,))
 
     def report_schedules(self, employee_id, dates):
         start, end = dates[0], dates[-1]

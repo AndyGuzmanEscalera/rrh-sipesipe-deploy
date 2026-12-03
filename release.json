@@ -1,8 +1,8 @@
 {
-  "release": "qa-b22f22cac0ab",
-  "source_sha": "b22f22cac0ab6549e0cb31d2dc418411499f9d85",
+  "release": "qa-99e4b0daf503",
+  "source_sha": "99e4b0daf5033385b79a07d24053662caa7404dc",
   "source_branch": "develop",
-  "build_date": "2026-12-03T10:20:31.632131-04:00",
+  "build_date": "2026-12-03T11:46:41.7957475-04:00",
   "status": "validated",
-  "notes": "Validated in Docker Compose and Microsoft Edge with synthetic users: independent tabs and apps, per-tab HttpOnly cookies, renewal, reload, copy of tab storage, per-session expiry and logout, and permissions. Existing Alembic head."
+  "notes": "Docker Compose QA: PostgreSQL, API and worker healthy; /health returned ok."
 }

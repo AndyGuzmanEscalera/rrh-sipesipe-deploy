@@ -198,6 +198,7 @@ def devices(db=Depends(get_db), actor=Depends(require_permission('rrhh.read'))):
     return {'items': [{'device_id': device_id} for device_id in sorted(ids, key=lambda x: (x != configured, x))]}
 
 
+
 @router.get('/biometric/records', response_model=RawRecords)
 def raw_records(from_date: date | None = None, to_date: date | None = None,
                 user_id: str | None = Query(None, min_length=1, max_length=100, pattern=r'^[^\x00]+$'),
@@ -208,26 +209,37 @@ def raw_records(from_date: date | None = None, to_date: date | None = None,
     """Inspect RAW evidence in descending device time, with inclusive date filters."""
     if from_date and to_date and from_date > to_date:
         raise problem('invalid_date_range', 'La fecha inicial no puede ser posterior a la final.', 422)
+
     query = select(Record)
+
     if from_date is not None:
         query = query.where(Record.date >= from_date)
+
     if to_date is not None:
         query = query.where(Record.date <= to_date)
-    if user_id is not None:
-    query = query.where(
-        func.trim(Record.biometric_user_id) == user_id.strip()
-    )
 
-for column, value in (
-    (Record.device_id, device_id),
-    (Record.source, source),
-    (Record.import_batch_id, batch_id)
-):
-    if value is not None:
-        query = query.where(column == value)
+    if user_id is not None:
+        query = query.where(
+            func.trim(Record.biometric_user_id) == user_id.strip()
+        )
+
+    for column, value in (
+        (Record.device_id, device_id),
+        (Record.source, source),
+        (Record.import_batch_id, batch_id)
+    ):
+        if value is not None:
+            query = query.where(column == value)
+
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(Record.timestamp.desc(), Record.record_id).offset(offset).limit(limit))
-    return {'records': [raw_record_output(row) for row in rows], 'total': total, 'limit': limit, 'offset': offset}
+
+    return {
+        'records': [raw_record_output(row) for row in rows],
+        'total': total,
+        'limit': limit,
+        'offset': offset
+    }
 
 
 @router.get('/biometric/records/summary')

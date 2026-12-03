@@ -183,3 +183,12 @@ Runtime preparado desde backend develop 64865f07f36d5ce108355b7560d9deb1e437127e
 ## Validación release qa-ff7a47586459
 
 Runtime preparado desde backend develop ff7a47586459d37c60cb03310b83c1d202642cef; overlay QA conservado y aplicado. Validado en Windows con Python 3.12.10: `python -m unittest discover -s tests -q` (20 pruebas OK, 1 omitida por plataforma). `docker compose --env-file <archivo temporal> -f docker-compose.yml config --quiet` pasó con variables sintéticas, incluida `POSTGRES_PASSWORD`; el archivo temporal se eliminó. Backend focalizado: 51 pruebas OK. Flutter: `analyze` limpio, 102 pruebas OK y build web release OK. No se desplegó en Debian ni Cloudflare Pages.
+## Actualización de aislamiento de sesiones
+
+La actualización conserva la revisión Alembic vigente. Primero actualice el
+deployment de Correspondencia y luego el de RRHH. Publique los builds web que
+se sirven por separado después de que ambas API pasen sus healthchecks.
+
+Las sesiones web nuevas usan una cookie HttpOnly con una ruta por pestaña.
+La primera apertura con el nuevo build pide iniciar sesión. Los clientes con
+el protocolo anterior mantienen sus rutas de autenticación durante el cambio.

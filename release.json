@@ -1,8 +1,8 @@
 {
-  "release": "qa-d21b8aa5ba38",
-  "source_sha": "d21b8aa5ba3891c9b3b30277ce1fd6a11c3014fa",
+  "release": "qa-b22f22cac0ab",
+  "source_sha": "b22f22cac0ab6549e0cb31d2dc418411499f9d85",
   "source_branch": "develop",
-  "build_date": "2026-12-02T16:12:07.426261-04:00",
+  "build_date": "2026-12-03T10:20:31.632131-04:00",
   "status": "validated",
-  "notes": "Exact SOURCE runtime. Local Docker Compose validated upgrade from 0005_special_schedule_tolerances to 0006_shift_management, Alembic check, healthy API/worker/PostgreSQL, HTTP 200 on /health and shift endpoints in OpenAPI. Isolated test stack only."
+  "notes": "Validated in Docker Compose and Microsoft Edge with synthetic users: independent tabs and apps, per-tab HttpOnly cookies, renewal, reload, copy of tab storage, per-session expiry and logout, and permissions. Existing Alembic head."
 }

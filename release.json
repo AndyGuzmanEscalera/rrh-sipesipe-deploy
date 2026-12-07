@@ -4,5 +4,5 @@
   "source_branch": "develop",
   "build_date": "2026-12-07T19:34:25.624081+00:00",
   "status": "validated",
-  "notes": "develop@2636611d; Alembic head 0009_exit_auth_multiple (23 chars, fits version_num VARCHAR(32)); upgrade 0008->head validated on isolated PostgreSQL 16; no server deployment."
+  "notes": "develop@2636611d; Alembic head 0009_exit_auth_multiple; worker healthcheck aligned with operations HEAD; no server deployment."
 }

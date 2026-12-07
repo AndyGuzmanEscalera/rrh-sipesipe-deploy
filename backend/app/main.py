@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 from fastapi import FastAPI,Depends
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import IntegrityError
@@ -18,7 +19,20 @@ from app.external.correspondencia.session_router import router as session_router
 
 configure_logging()
 logger=logging.getLogger(__name__)
-app=FastAPI(title='RRHH Sipe Sipe API',version='0.1.0')
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        from app.biometric.photo_sync import recover_orphan_photo_jobs
+
+        recover_orphan_photo_jobs()
+    except Exception:
+        logger.warning('Photo sync orphan recovery skipped; database unavailable.', exc_info=True)
+    yield
+
+
+app=FastAPI(title='RRHH Sipe Sipe API',version='0.1.0',lifespan=lifespan)
 app.add_middleware(SafeErrorMiddleware)
 configure_cors(app,get_settings())
 for router in (biometric,attendance,shifts,reports,masters):

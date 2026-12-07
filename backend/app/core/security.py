@@ -10,6 +10,13 @@ from app.core.permissions import can_access_module,BASE_READ_PERMISSIONS
 bearer = HTTPBearer(auto_error=False)
 
 
+def correspondencia_client_for_bearer(bearer: str) -> CorrespondenciaClient:
+    settings = get_settings()
+    return CorrespondenciaClient(
+        CorrespondenciaConfig(settings.correspondencia_api_url, bearer, settings.correspondencia_api_timeout),
+    )
+
+
 def make_client(request: Request):
     settings = get_settings()
     # Prefer the caller's delegated Bearer so normal API traffic never depends on a
@@ -20,8 +27,9 @@ def make_client(request: Request):
         token = credentials[7:].strip()
     else:
         token = settings.correspondencia_api_token.get_secret_value()
-    return CorrespondenciaClient(CorrespondenciaConfig(settings.correspondencia_api_url, token,
-        settings.correspondencia_api_timeout))
+    return correspondencia_client_for_bearer(token) if token else CorrespondenciaClient(
+        CorrespondenciaConfig(settings.correspondencia_api_url, '', settings.correspondencia_api_timeout),
+    )
 
 
 def get_actor(credentials: HTTPAuthorizationCredentials | None = Depends(bearer),

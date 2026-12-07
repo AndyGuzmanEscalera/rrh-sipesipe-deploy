@@ -88,12 +88,32 @@ def raw_record_output(row):
 
 
 def sync_output(row):
-    return dict(id=row.id, device_id=row.device_id, requested_start_date=row.requested_from,
-        requested_end_date=row.requested_to, status=row.status, created_at=row.created_at,
-        started_at=row.started_at, finished_at=row.finished_at, downloaded_records=row.records_received,
-        new_records=row.records_inserted, duplicates_ignored=row.records_duplicated,
-        received_records=row.records_received, duplicate_records=row.records_duplicated,
-        error_records=row.error_records, origin=row.origin, source_file_name=row.source_file_name,
+    from app.biometric.photo_sync import PHOTO_SYNC_MARKER, photo_stats_from_job
+
+    result = dict(
+        id=row.id,
+        device_id=row.device_id,
+        requested_start_date=row.requested_from,
+        requested_end_date=row.requested_to,
+        status=row.status,
+        created_at=row.created_at,
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        downloaded_records=row.records_received,
+        new_records=row.records_inserted,
+        duplicates_ignored=row.records_duplicated,
+        received_records=row.records_received,
+        duplicate_records=row.records_duplicated,
+        error_records=row.error_records,
+        origin=row.origin,
+        source_file_name=row.source_file_name,
         executed_by=row.executed_by_user_id_external,
-        error_code=row.error_code, error_message=row.error_message, planned_ranges=row.planned_ranges,
-        force=row.force, full_history_download=False)
+        error_code=row.error_code,
+        error_message=row.error_message,
+        planned_ranges=row.planned_ranges,
+        force=row.force,
+        full_history_download=False,
+    )
+    if row.source_file_name == PHOTO_SYNC_MARKER:
+        result['photo_stats'] = photo_stats_from_job(row)
+    return result

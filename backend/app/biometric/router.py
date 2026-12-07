@@ -1,12 +1,13 @@
 import uuid
 from datetime import date, datetime, timezone
-from fastapi import APIRouter,Depends,Query,Response
+from fastapi import APIRouter,BackgroundTasks,Depends,Query,Response
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from sqlalchemy import select,update,func,text
 from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import get_settings
 from app.core.clock import local_today
-from app.core.security import require_permission,make_client
+from app.core.security import bearer,require_permission,make_client
 from app.core.errors import problem
 from app.db.session import get_db,get_engine
 from app.attendance.schemas import DateRange, LinkInput
@@ -15,7 +16,8 @@ from app.biometric.models import Device,Sync,EmployeeLink,LinkAudit,Record,Cover
 from app.biometric.service import BiometricService
 from app.biometric.storage import (ensure_device, insert_raw, raw_record_output,
                                    record_output, sync_output, validate_rows)
-from app.biometric.worker import enqueue,enqueue_photo_sync
+from app.biometric.photo_sync import enqueue_photo_sync,execute_photo_sync
+from app.biometric.worker import enqueue
 from app.biometric.coverage import coverage_map
 from app.biometric.sync_planner import SyncPlanner
 
@@ -58,10 +60,22 @@ def users(actor=Depends(require_permission('rrhh.read'))):
 
 
 @router.post('/biometric/photos/sync', status_code=202, response_model=Batch)
-def sync_photos(payload: PhotoSyncInput, db=Depends(get_db), actor=Depends(require_permission('rrhh.manage'))):
-    """Encola fotos por CI vigente; nunca consulta vínculos ni escribe RAW."""
-    return sync_output(enqueue_photo_sync(db,get_settings().biometric_device_id,
-                                           actor.id,payload.employee_id))
+def sync_photos(
+    payload: PhotoSyncInput,
+    background_tasks: BackgroundTasks,
+    db=Depends(get_db),
+    actor=Depends(require_permission('rrhh.manage')),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+):
+    """Encola fotos por CI vigente; la sesión delegada del solicitante llama a Correspondencia."""
+    if credentials is None or not credentials.credentials.strip():
+        raise problem('authentication_required', 'Token Bearer requerido.', 401)
+    job = enqueue_photo_sync(
+        db, get_settings().biometric_device_id, actor.id, payload.employee_id,
+    )
+    token = credentials.credentials.strip()
+    background_tasks.add_task(execute_photo_sync, job.id, token)
+    return sync_output(job)
 
 
 @router.get('/attendance/employees/{employee_id}/photo')

@@ -15,11 +15,7 @@ from app.biometric.api_client.errors import BiometricApiError
 from app.biometric.storage import ensure_device, insert_raw, validate_rows
 from app.biometric.coverage import coverage_map, begin_attempt, complete_attempt, fail_attempt
 from app.biometric.sync_planner import SyncPlanner
-from app.external.correspondencia.client import CorrespondenciaClient
-from app.external.correspondencia.config import CorrespondenciaConfig
-
 logger=logging.getLogger(__name__)
-PHOTO_SYNC_MARKER='__photo_sync__'
 
 
 def enqueue(db, device_id, start, end, actor_id=None, force=False):
@@ -37,96 +33,6 @@ def enqueue(db, device_id, start, end, actor_id=None, force=False):
         from app.core.errors import problem
         raise problem('biometric_sync_in_progress','Ya existe una sincronización activa.',409) from None
     return job
-
-
-def enqueue_photo_sync(db, device_id, actor_id, employee_id=None):
-    """Create a durable photo job; it never reads or modifies RAW records."""
-    ensure_device(db,device_id)
-    active=db.scalar(select(Sync.id).where(Sync.device_id==device_id,
-        Sync.source_file_name==PHOTO_SYNC_MARKER,Sync.status.in_(['queued','running'])).limit(1))
-    if active is not None:
-        from app.core.errors import problem
-        raise problem('biometric_photo_sync_in_progress','Ya existe una sincronización de fotografías activa.',409)
-    job=Sync(device_id=device_id,origin='SOURCE_FILE',source_file_name=PHOTO_SYNC_MARKER,
-        status='queued',executed_by_user_id_external=actor_id,
-        planned_ranges=[{'employee_id':str(employee_id)}] if employee_id else [])
-    db.add(job)
-    db.commit()
-    return job
-
-
-def _correspondencia_client():
-    settings=get_settings()
-    return CorrespondenciaClient(CorrespondenciaConfig(settings.correspondencia_api_url,
-        settings.correspondencia_api_token.get_secret_value(),settings.correspondencia_api_timeout))
-
-
-def run_photo_once(factory=session_factory, bind=None, service_factory=BiometricService,
-                   client_factory=_correspondencia_client):
-    """Process photos sequentially, preserving the worker's existing progress model."""
-    with factory() as db:
-        job=db.scalar(select(Sync).where(Sync.source_file_name==PHOTO_SYNC_MARKER,
-            Sync.status.in_(['queued','running'])).order_by(Sync.created_at).with_for_update())
-        if job is None:
-            return False
-        if job.status=='running':
-            job.status,job.error_code,job.error_message='failed','photo_sync_interrupted','Worker anterior interrumpido.'
-            job.finished_at=datetime.now(timezone.utc); db.commit(); return True
-        job.status,job.started_at='running',datetime.now(timezone.utc); job_id=job.id; db.commit()
-    try:
-        client=client_factory()
-        with factory() as db:
-            job=db.get(Sync,job_id)
-            requested=job.planned_ranges[0].get('employee_id') if job.planned_ranges else None
-        if requested:
-            employee=client.get_employee(requested)
-            employees=[employee] if employee.is_active else []
-        else:
-            employees=[]; page=1
-            while True:
-                rows,current,pages=client.list_employees(page=page,page_size=100,is_active=True)
-                if current != page: raise ValueError('Correspondencia pagination is inconsistent')
-                employees.extend(rows)
-                if page >= pages: break
-                page += 1
-                if page > 1000: raise ValueError('Correspondencia pagination limit exceeded')
-        with factory() as db:
-            job=db.get(Sync,job_id); job.records_received=len(employees); db.commit()
-        service=service_factory()
-        with service.device_lock(bind if bind is not None else get_engine()):
-            for employee in employees:
-                with factory() as db:
-                    job=db.get(Sync,job_id); ci=(employee.document_number or '').strip()
-                    if not ci:
-                        job.error_records += 1
-                        job.error_message='Se omitieron funcionarios sin CI vigente.'
-                    else:
-                        try:
-                            image,mime_type=service.photo(ci)
-                            client.replace_employee_photo(employee.id,image,mime_type)
-                            job.records_inserted += 1
-                        except Exception as exc:
-                            logger.warning('Photo sync employee failed job=%s employee=%s code=%s',job_id,employee.id,
-                                           getattr(exc,'code',type(exc).__name__))
-                            # A gateway/auth/timeout failure is shared by every
-                            # employee. Stop instead of issuing hundreds of
-                            # identical requests to the unavailable device.
-                            if isinstance(exc,BiometricApiError) and exc.code in {
-                                'biometric_device_unreachable','biometric_api_timeout',
-                                'biometric_api_unauthorized','biometric_api_error'}:
-                                raise
-                            job.error_records += 1
-                            job.error_message='Algunas fotografías no se pudieron sincronizar; revise el conteo de errores.'
-                    db.commit()
-        with factory() as db:
-            job=db.get(Sync,job_id); job.status='completed'; job.finished_at=datetime.now(timezone.utc); db.commit()
-    except Exception as exc:
-        logger.exception('Photo sync failed job=%s code=%s',job_id,getattr(exc,'code',type(exc).__name__))
-        with factory() as db:
-            job=db.get(Sync,job_id); job.status='failed'; job.error_code=getattr(exc,'code','photo_sync_failed')
-            job.error_message='No se completó la sincronización de fotografías; revise los logs del servidor.'
-            job.finished_at=datetime.now(timezone.utc); db.commit()
-    return True
 
 
 def run_once(factory=session_factory, bind=None, service_factory=BiometricService, today_fn=local_today):
@@ -239,7 +145,7 @@ def main():
         try:
             with session_factory() as db:
                 schedule_due(db)
-            run_once() or run_photo_once()
+            run_once()
         except Exception:
             print('RRHH worker: operación no completada; revise configuración/cola.',flush=True)
             if args.once:

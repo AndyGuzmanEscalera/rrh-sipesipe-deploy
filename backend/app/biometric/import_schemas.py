@@ -57,7 +57,8 @@ class Batch(BaseModel):
     executed_by: uuid.UUID | None
     error_code: str | None
     error_message: str | None
-    planned_ranges: list[dict[str, str]]
+    planned_ranges: list[dict[str, Any]]
+    photo_stats: dict[str, int] | None = None
     force: bool
     full_history_download: bool
 

@@ -2,10 +2,11 @@
 import argparse
 import logging
 import time
-from datetime import datetime, timezone, timedelta
-from sqlalchemy import select
+from datetime import datetime, timezone
+from fastapi import HTTPException
+from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
-from app.core.clock import local_today
+from app.core.clock import local_today, local_timezone
 from app.core.config import get_settings
 from app.db.session import session_factory, get_engine
 from app.biometric.models import Sync
@@ -193,6 +194,7 @@ def run_once(factory=session_factory, bind=None, service_factory=BiometricServic
                 db.commit()
         except Exception as exc:
             code=exc.code if isinstance(exc,BiometricApiError) else 'biometric_sync_failed'
+            logger.error('Biometric attendance sync failed: job=%s device=%s code=%s', job_id, device_id, code)
             with factory() as db:
                 fail_attempt(db,job_id,code)
                 job=db.get(Sync,job_id)
@@ -206,13 +208,27 @@ def schedule_due(db, now=None):
     settings=get_settings()
     if not settings.scheduler_enabled:
         return None
-    now=now or datetime.now(timezone.utc)
-    last=db.scalar(select(Sync).where(Sync.device_id==settings.biometric_device_id,
-        Sync.origin=='SOURCE_API').order_by(Sync.created_at.desc()).limit(1))
-    if last and (last.status in {'queued','running'} or (now-last.created_at).total_seconds()<settings.scheduler_interval_seconds):
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(local_timezone()).date()
+    device_id = settings.biometric_device_id
+    db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))'),
+               {'scope': f'biometric-scheduler:{device_id}'})
+    source = (Sync.device_id == device_id, Sync.origin == 'SOURCE_API')
+    if db.scalar(select(Sync.id).where(*source, Sync.status.in_(['queued', 'running'])).limit(1)):
         return None
-    today=local_today()
-    return enqueue(db,settings.biometric_device_id,today-timedelta(days=1),today)
+    last = db.scalar(select(Sync.created_at).where(
+        *source, Sync.force.is_(True), Sync.executed_by_user_id_external.is_(None),
+        Sync.requested_from == Sync.requested_to,
+    ).order_by(Sync.created_at.desc()).limit(1))
+    if last and (now - last).total_seconds() < settings.scheduler_interval_seconds:
+        return None
+    try:
+        return enqueue(db, device_id, today, today, force=True)
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        # Manual requests and other workers share the database's active-job guard.
+        return None
 
 
 def main():

@@ -81,7 +81,13 @@ def validate_env(v):
     require(v['SESSION_COOKIE_PATH'].startswith('/') and not any(x.isspace() for x in v['SESSION_COOKIE_PATH']),'Invalid cookie path')
     origins=[x.strip() for x in v.get('CORS_ALLOW_ORIGINS','').split(',') if x.strip()]
     require(all(urlsplit(x).scheme=='https' and urlsplit(x).netloc and '*' not in x for x in origins),'CORS requires exact HTTPS origins')
-    require(v.get('SCHEDULER_ENABLED')=='false','Scheduler must stay disabled until approved cutover')
+    scheduler = v.get('SCHEDULER_ENABLED', 'false')
+    require(scheduler in {'true', 'false'}, 'Invalid SCHEDULER_ENABLED')
+    if v['APP_ENV']=='production':
+        require(scheduler=='true','Set SCHEDULER_ENABLED=true for the production worker')
+    if scheduler=='true':
+        require(v.get('SCHEDULER_INTERVAL_SECONDS')=='1800','Set SCHEDULER_INTERVAL_SECONDS=1800')
+        require(v['LOCAL_TIMEZONE']=='America/La_Paz','Set LOCAL_TIMEZONE=America/La_Paz')
     return v
 
 

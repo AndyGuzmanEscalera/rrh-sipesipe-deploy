@@ -1,8 +1,8 @@
 {
-  "release": "qa-00d25cecf2d5",
-  "source_sha": "00d25cecf2d58a3e18409976ed8377ce705cae60",
+  "release": "qa-1554996084a0",
+  "source_sha": "1554996084a0df3ad23669729473dd3573cc6ab0",
   "source_branch": "develop",
-  "build_date": "2026-12-07T11:31:29.5842988-04:00",
+  "build_date": "2026-12-07T11:39:28.0057824-04:00",
   "status": "validated",
-  "notes": "Docker QA: migrated to 0007_overnight_mark_reviews; API and worker healthy; synthetic one- and two-block midnight evaluations and audited reviews verified."
+  "notes": "Docker QA: API and worker healthy on Alembic 0007; verified local-date refresh, retry after simulated device failure, serialized queue, manual sync and production env validation."
 }

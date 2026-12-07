@@ -68,9 +68,9 @@ LOCAL_TIMEZONE=America/La_Paz; CORS_ALLOW_ORIGINS vacío para mismo origen, o li
 exacta de HTTPS autorizados. SESSION_COOKIE_SECURE=true, SameSite=lax, nombre
 rrhh_refresh_token, ruta /auth cuando API se publica en raíz del dominio.
 Si un proxy añade /api, ajustar cookie a /api/auth. No se cambia el router Flutter.
-SCHEDULER_ENABLED=false y worker_poll5s; mantener así hasta cutover aprobado del
-sincronizador anterior. WORKER_POLL_SECONDS no activa por sí mismo descargas.
-Preflight rechaza scheduler activo en este primer paquete.
+En producción, configurar SCHEDULER_ENABLED=true y SCHEDULER_INTERVAL_SECONDS=1800.
+El worker descarga el día actual de America/La_Paz cada 30 minutos, incluso si ya
+hay marcaciones guardadas. El scheduler puede quedar desactivado en QA.
 
 RRHH_ENV_FILE admite un archivo privado externo en vez de .env. El proyecto Compose
 predeterminado es rrhh-api-deploy. RRHH_COMPOSE_PROJECT permite únicamente nombres

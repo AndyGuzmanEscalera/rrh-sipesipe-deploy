@@ -32,7 +32,8 @@ class EnvironmentTests(unittest.TestCase):
         for key,value in [('POSTGRES_PASSWORD','password'),('BIOMETRIC_API_TOKEN','CAMBIAR_EN_SERVIDOR'),
             ('CORRESPONDENCIA_API_URL','http://masters.test'),('BIOMETRIC_API_URL','https://user:password@host'),
             ('CORS_ALLOW_ORIGINS','*'),('SESSION_COOKIE_SECURE','false'),('RRHH_API_PORT','80'),
-            ('SCHEDULER_ENABLED','true')]:
+            ('SCHEDULER_ENABLED','false'),('SCHEDULER_INTERVAL_SECONDS','900'),
+            ('LOCAL_TIMEZONE','UTC')]:
             with self.subTest(key=key),self.assertRaises(ops.Refusal):
                 ops.validate_env({**self.valid(),key:value})
 

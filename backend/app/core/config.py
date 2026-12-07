@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     biometric_api_timeout: float = Field(default=60, gt=0, le=600)
     biometric_device_id: str = 'alcaldia-central'
     scheduler_enabled: bool = False
-    scheduler_interval_seconds: int = Field(default=900, ge=60)
+    scheduler_interval_seconds: int = Field(default=1800, ge=60)
     worker_poll_seconds: float = Field(default=5, ge=1)
 
     @model_validator(mode='after')

@@ -1,8 +1,8 @@
 {
-  "release": "qa-515850983a68",
-  "source_sha": "515850983a68b3b783a3d60af0aabc3b86ab497d",
+  "release": "qa-8b30de28abc1",
+  "source_sha": "8b30de28abc13e960eb0f204d3fcb0f573d9d270",
   "source_branch": "develop",
-  "build_date": "2026-12-07T21:46:31.622970+00:00",
+  "build_date": "2026-12-07T22:08:39.740516+00:00",
   "status": "validated",
-  "notes": "develop@5158509; fix guardar papeleta + detalle en observacion informe/PDF; head 0010_exit_auth_papeleta; operations tests OK; no server deployment."
+  "notes": "develop@8b30de2; asignacion turno empleado vía employee_shift_assignments existente; Alembic head 0010_exit_auth_papeleta (sin migracion nueva); operations tests OK; no server deployment."
 }

@@ -65,7 +65,8 @@ def report_interval(service, employee_id, start_date, end_date):
     if not start_date < end_date < date.max or (end_date - start_date).days > MAX_INTERVAL_DAYS:
         raise problem('invalid_report_interval', 'Seleccione fechas distintas para un intervalo de hasta 31 días.', 422)
     dates = [start_date + timedelta(days=index) for index in range((end_date - start_date).days + 1)]
-    schedules, configured_shifts = service.shifts.report_schedules(employee_id, dates)
+    schedules, configured_shifts = service.shifts.evaluation_report_schedules(
+        employee_id, dates)
     specials = special_schedules.active_by_date(service.db, dates)
     first, _ = schedules[start_date]
     last, _ = schedules[end_date]

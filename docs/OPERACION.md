@@ -192,3 +192,7 @@ se sirven por separado después de que ambas API pasen sus healthchecks.
 Las sesiones web nuevas usan una cookie HttpOnly con una ruta por pestaña.
 La primera apertura con el nuevo build pide iniciar sesión. Los clientes con
 el protocolo anterior mantienen sus rutas de autenticación durante el cambio.
+
+## Validación release qa-9d14ae5c7285
+
+Runtime preparado desde backend develop `9d14ae5c7285757d15eb078cbee380af4f3aedd6` (evaluación con turno vigente hoy en todo el rango). Sin migración nueva; head `0010_exit_auth_papeleta`. Prueba focalizada `tests/test_current_shift_report.py`. Frontend 1.0.11 alineado. No se desplegó en producción.

@@ -13,7 +13,7 @@ from app.attendance.exit_authorizations import active_lists_by_date
 from app.attendance.exit_authorization_eval import apply_exit_authorizations
 from app.attendance.evaluation_models import EvaluationPeriod,IndividualReport,ShiftHeader,GenerationResult,EmployeeEvaluationSummary,DayStatus
 from app.attendance import special_schedules
-from app.shifts.repository import ShiftRepository, effective_parameters
+from app.shifts.repository import ShiftRepository, effective_parameters, resolve_evaluation_shift_id
 
 
 class AttendanceService:
@@ -100,7 +100,8 @@ class AttendanceService:
             period_dates=[period.start_date+timedelta(days=i)
                           for i in range((period.end_exclusive-period.start_date).days)]
             self.specials=special_schedules.active_by_date(self.db,period_dates)
-            schedules, configured_shifts = self.shifts.report_schedules(employee_id, period_dates)
+            schedules, configured_shifts = self.shifts.evaluation_report_schedules(
+                employee_id, period_dates)
             # La cobertura se resuelve una vez por periodo con los dispositivos
             # del CI: un dia sin marcaciones no es un problema de configuracion.
             devices,complete=self.repository.report_coverage(
@@ -159,15 +160,15 @@ class AttendanceService:
         document = self._document_number(employee)
         period = EvaluationPeriod(start_date=start, end_exclusive=end + timedelta(days=1))
         dates = [start + timedelta(days=i) for i in range((end - start).days + 1)]
-        if shift_id is not None and (start == date.min or end.year == date.max.year):
+        effective_shift = resolve_evaluation_shift_id(self.db, employee_id, shift_id)
+        if effective_shift is not None and (start == date.min or end.year == date.max.year):
             raise problem('invalid_report_range', 'Seleccione fechas entre los años 1901 y 9998.', 422)
-        surrounding = [start - timedelta(days=1), *dates, period.end_exclusive] if shift_id else dates
+        surrounding = ([start - timedelta(days=1), *dates, period.end_exclusive]
+                         if effective_shift is not None else dates)
         self.specials = special_schedules.active_by_date(self.db, surrounding)
-        if shift_id is None:
-            schedules, configured_shifts = self.shifts.report_schedules(employee_id, dates)
-            boundaries = None
-        else:
-            schedules, configured_shifts = self.shifts.template_schedules(shift_id, surrounding)
+        schedules, configured_shifts = self.shifts.evaluation_report_schedules(
+            employee_id, dates, shift_id=effective_shift, surrounding=surrounding)
+        if effective_shift is not None:
             for day, special in self.specials.items():
                 schedules[day] = special_schedules.build_day_schedule(special, day), ()
             boundaries = []
@@ -184,6 +185,8 @@ class AttendanceService:
                         boundary = min(boundary, midpoint, first)
                     boundary = max(boundary, datetime.combine(current, time.min))
                 boundaries.append(boundary)
+        else:
+            boundaries = None
         query_period = period
         if boundaries and boundaries[-1].time() != time.min:
             query_period = EvaluationPeriod(start_date=start, end_exclusive=period.end_exclusive + timedelta(days=1))
@@ -200,9 +203,9 @@ class AttendanceService:
         for record in all_marks:
             all_by_day.setdefault(workday(record), []).append(record)
         reviews = {}
-        if shift_id is not None:
+        if effective_shift is not None:
             for review in self.db.scalars(select(MarkReview).where(
-                MarkReview.employee_id == employee_id, MarkReview.shift_id == shift_id,
+                MarkReview.employee_id == employee_id, MarkReview.shift_id == effective_shift,
                 MarkReview.day.between(start, end),
             ).distinct(MarkReview.day).order_by(MarkReview.day, MarkReview.id.desc())):
                 reviews[review.day] = review.decisions

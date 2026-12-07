@@ -1,8 +1,8 @@
 {
-  "release": "qa-da0579215bf2",
-  "source_sha": "da0579215bf204ba857a2c0babba33e0cb813fca",
+  "release": "qa-9d14ae5c7285",
+  "source_sha": "9d14ae5c7285757d15eb078cbee380af4f3aedd6",
   "source_branch": "develop",
-  "build_date": "2026-12-07T22:14:07.803937+00:00",
+  "build_date": "2026-12-07T22:46:59.208359+00:00",
   "status": "validated",
-  "notes": "develop@da05792; fases 2-4 turnos; head 0010_exit_auth_papeleta; operations tests OK; no server deployment."
+  "notes": "Turno vigente en informe (9d14ae5): evaluation_report_schedules; sin migración nueva; head 0010_exit_auth_papeleta; tests/test_current_shift_report.py."
 }

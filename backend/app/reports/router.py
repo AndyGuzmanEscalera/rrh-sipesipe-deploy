@@ -18,6 +18,7 @@ from app.core.errors import problem
 from app.core.security import make_client, require_permission
 from app.db.session import get_db
 from app.reports.service import ReportService
+from app.shifts.repository import resolve_evaluation_shift_id
 
 router = APIRouter(tags=['reports'])
 
@@ -44,9 +45,15 @@ class ExitAuthorizationInput(BaseModel):
 def review_marks(employee_id: uuid.UUID, shift_id: uuid.UUID, day: date, payload: MarkReviewInput,
                  db=Depends(get_db), actor=Depends(require_permission('rrhh.manage')),
                  client=Depends(make_client)):
-    scope = f'{employee_id}:{shift_id}:{day}'
+    effective_shift = resolve_evaluation_shift_id(db, employee_id)
+    if effective_shift is None:
+        raise problem('employee_shift_source', 'El funcionario no tiene un turno asignado vigente.', 422)
+    if shift_id != effective_shift:
+        raise problem('invalid_review_shift', 'La revisión debe usar el turno actualmente asignado.', 422)
+    scope = f'{employee_id}:{effective_shift}:{day}'
     db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))'), {'scope': scope})
-    result = ReportService(db, client).report_range(employee_id, day, day, shift_id=shift_id).days[0]
+    result = ReportService(db, client).report_range(
+        employee_id, day, day, shift_id=effective_shift).days[0]
     records = {mark.record_id: mark for mark in result.original_records}
     order = {event.kind.value: index for index, event in enumerate(result.schedule.events)} if result.schedule else {}
     assigned = {}
@@ -61,7 +68,7 @@ def review_marks(employee_id: uuid.UUID, shift_id: uuid.UUID, day: date, payload
     stamps = [assigned[kind] for kind in order if kind in assigned]
     if any(left >= right for left, right in zip(stamps, stamps[1:])):
         raise problem('invalid_review_order', 'Ordene las marcaciones de entrada y salida cronológicamente.', 422)
-    db.add(MarkReview(employee_id=employee_id, shift_id=shift_id, day=day,
+    db.add(MarkReview(employee_id=employee_id, shift_id=effective_shift, day=day,
                       decisions=payload.decisions, reason=payload.reason, actor_user_id=actor.id))
     db.commit()
     return {'status': 'saved'}

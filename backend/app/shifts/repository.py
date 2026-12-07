@@ -1,8 +1,9 @@
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import or_, select
 
 from app.attendance.evaluation_models import DaySchedule, EvaluationParameters, EventKind, ExpectedEvent
+from app.core.clock import local_today
 from app.core.errors import problem
 from app.shifts.management import get_shift
 from app.shifts.models import Assignment, CalendarDay, Segment, Shift
@@ -23,8 +24,52 @@ class ShiftRepository:
     def __init__(self, db):
         self.db = db
 
+    def current_assignment_shift_id(self, employee_id, *, as_of: date | None = None):
+        """Turno único vigente hoy; usado para evaluar informes (no histórico por fecha)."""
+        day = as_of or local_today()
+        rows = list(self.db.scalars(select(Assignment).where(
+            Assignment.funcionario_id_external == employee_id,
+            Assignment.valid_from <= day,
+            or_(Assignment.valid_to.is_(None), Assignment.valid_to >= day),
+        )))
+        if len(rows) != 1:
+            return None
+        return rows[0].shift_id
+
+    def _calendar_map(self, employee_id, start, end):
+        return {row.date: row for row in self.db.scalars(select(CalendarDay).where(
+            CalendarDay.funcionario_id_external == employee_id,
+            CalendarDay.date.between(start, end),
+        ))}
+
+    def evaluation_report_schedules(self, employee_id, dates, *, shift_id=None, surrounding=None):
+        """Aplica el turno indicado (o el vigente hoy) a todas las fechas del informe."""
+        span = surrounding if surrounding is not None else dates
+        start, end = span[0], span[-1]
+        calendar = self._calendar_map(employee_id, start, end)
+        resolved = shift_id if shift_id is not None else self.current_assignment_shift_id(employee_id)
+        templates = {}
+        configured: tuple[str, ...] = ()
+        templates: dict = {}
+        if resolved is not None:
+            templates, configured = self.template_schedules(resolved, span)
+        result = {}
+        missing = ('employee_shift_source',)
+        for day in span:
+            entry = calendar.get(day)
+            if entry is not None and not entry.is_working:
+                result[day] = (
+                    DaySchedule(day=day, shift_id='nonworking', name='Día no laborable confirmado'),
+                    (),
+                )
+            elif resolved is None:
+                result[day] = None, missing
+            else:
+                result[day] = templates[day]
+        return result, configured
+
     def schedule(self, employee_id, day):
-        schedules, _ = self.report_schedules(employee_id, [day])
+        schedules, _ = self.evaluation_report_schedules(employee_id, [day])
         return schedules[day]
 
     def template_schedules(self, shift_id, dates):
@@ -108,6 +153,13 @@ class ShiftRepository:
                                events=tuple(events), entry_tolerances=tolerances, cross_day=cross_day), ()
         except (ValueError, KeyError):
             return None, ('association_windows',)
+
+
+def resolve_evaluation_shift_id(db, employee_id, override=None, *, as_of: date | None = None):
+    """Turno usado para evaluar un informe: override explícito o asignación vigente hoy."""
+    if override is not None:
+        return override
+    return ShiftRepository(db).current_assignment_shift_id(employee_id, as_of=as_of)
 
 
 def effective_parameters(schedule, base, tolerances=None):

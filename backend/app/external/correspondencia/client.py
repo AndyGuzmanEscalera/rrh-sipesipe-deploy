@@ -43,20 +43,24 @@ class CorrespondenciaClient:
         except (ValueError,TypeError,KeyError,CookieError):
             raise CorrespondenciaError('correspondencia_invalid_session_response') from None
 
-    def request(self, path, params=None, *, bearer=None):
+    def request(self, path, params=None, *, bearer=None, method='GET', payload=None):
         token = self.config.token if bearer is None else bearer
         if not self.config.url or not token:
             raise CorrespondenciaError('correspondencia_not_configured')
         try:
             with httpx.Client(base_url=self.config.url.rstrip('/')+'/', timeout=self.config.timeout,
                     transport=self.transport, follow_redirects=False) as client:
-                result = client.get(path.lstrip('/'), params=params,
-                    headers={'Authorization': 'Bearer '+token, 'Accept': 'application/json'})
+                options = {'json': payload} if payload is not None else {}
+                send = client.get if method == 'GET' else lambda path, **kw: client.request(method, path, **kw)
+                result = send(path.lstrip('/'), params=params,
+                    headers={'Authorization': 'Bearer '+token, 'Accept': 'application/json'}, **options)
         except httpx.TimeoutException:
             raise CorrespondenciaError('correspondencia_timeout', 504) from None
         except httpx.HTTPError:
             raise CorrespondenciaError('correspondencia_unavailable') from None
         if result.status_code >= 300:
+            if method != 'GET' and result.status_code in {400, 409, 422}:
+                raise CorrespondenciaError('employee_write_rejected', result.status_code)
             # Existing Correspondencia auth contract: a verified subject that is
             # absent/inactive returns this exact legacy detail with HTTP 401.
             # Keep invalid JWTs 401; normalize only this audited identity failure.

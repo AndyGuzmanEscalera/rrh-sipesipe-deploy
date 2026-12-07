@@ -1,8 +1,8 @@
 {
-  "release": "qa-98e535188b4f",
-  "source_sha": "98e535188b4ff5d068ff480a0e289f036b2439b3",
+  "release": "qa-80ecdb9d4f68",
+  "source_sha": "80ecdb9d4f6815678fef75f533a00beace9ae46d",
   "source_branch": "develop",
-  "build_date": "2026-12-03T17:13:53.746223+00:00",
-  "status": "prepared",
-  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; exact committed runtime; local validation required; no server deployment."
+  "build_date": "2026-12-07T11:19:07.7713307-04:00",
+  "status": "validated",
+  "notes": "Docker QA: API and worker healthy; verified 11 minutes of afternoon lateness, 15 combined, and Gestor employee creation and contract update."
 }

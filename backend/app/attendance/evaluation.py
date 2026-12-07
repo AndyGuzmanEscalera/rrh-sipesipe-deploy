@@ -366,14 +366,13 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
         deviation = _deviation_after(event.expected_at, mark.timestamp, tolerance)
         if not deviation:
             continue
+        late_seconds += deviation
         if event.kind is EventKind.AFTERNOON_ENTRY:
-            # El retraso del retorno se informa aparte: no suma al atraso de entrada.
             if _minutes(deviation) > 0:
                 incidents.append(_incident(IncidentType.LATE_RETURN, Severity.OBSERVATION,
                     f"Retorno posterior a la tolerancia: {_minutes(deviation)} min.",
                     (mark,), deviation, event.kind))
             continue
-        late_seconds += deviation
         if _minutes(deviation) > 0:
             incidents.append(_incident(IncidentType.LATE, Severity.OBSERVATION,
                 f"Llegada posterior al horario establecido: {_minutes(deviation)} min.", (mark,), deviation, event.kind))

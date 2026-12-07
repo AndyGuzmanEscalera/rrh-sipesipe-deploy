@@ -1,4 +1,4 @@
-"""Read-only compatibility facade; masters remain in Correspondencia."""
+"""Compatibility facade; masters remain in Correspondencia."""
 import uuid
 from fastapi import APIRouter,Depends,Request
 from app.core.security import make_client,require_permission,get_actor
@@ -9,11 +9,10 @@ router=APIRouter(tags=['external-masters'])
 
 @router.get('/auth/me')
 def me(actor=Depends(get_actor)):
-    # This facade exposes read-only masters. Do not advertise upstream write
-    # capabilities which have no route here; the internal actor remains intact.
     result=actor.model_dump(mode='json')
     available={'rrhh.read','rrhh.manage','rrhh.resync','master_data.employees.read',
-               'master_data.organizational_units.read','master_data.positions.read'}
+               'master_data.organizational_units.read','master_data.positions.read',
+               'master_data.employees.manage'}
     # Functional RRHH read capabilities derive from approved Gestor access.
     # Do not mutate upstream grants or the internal actor's permissions.
     base=BASE_READ_PERMISSIONS if can_access_module(actor) else frozenset()
@@ -30,6 +29,18 @@ def employees(request:Request,actor=Depends(require_permission('master_data.empl
 @router.get('/admin/employees/{employee_id}')
 def employee(employee_id:uuid.UUID,actor=Depends(require_permission('master_data.employees.read')),client=Depends(make_client)):
     return client.request(f'admin/employees/{employee_id}')
+
+
+@router.post('/admin/employees', status_code=201)
+def create_employee(payload: dict, actor=Depends(require_permission('master_data.employees.manage')),
+                    client=Depends(make_client)):
+    return client.request('admin/employees', method='POST', payload=payload)
+
+
+@router.put('/admin/employees/{employee_id}')
+def update_employee(employee_id: uuid.UUID, payload: dict,
+                    actor=Depends(require_permission('master_data.employees.manage')), client=Depends(make_client)):
+    return client.request(f'admin/employees/{employee_id}', method='PUT', payload=payload)
 
 
 @router.get('/admin/organizational-units')

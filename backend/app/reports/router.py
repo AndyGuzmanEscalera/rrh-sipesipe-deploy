@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
 from app.attendance.exit_authorizations import (
-    list_exit_authorizations, parse_local_moment, save_exit_authorization,
+    list_exit_authorizations, parse_local_moment,
+    save_exit_authorization as persist_exit_authorization,
     void_exit_authorization, void_exit_authorization_by_id,
 )
 from app.attendance.evaluation_models import IndividualReport
@@ -100,7 +101,7 @@ def save_exit_authorization(employee_id: uuid.UUID, day: date, payload: ExitAuth
                             db=Depends(get_db), actor=Depends(require_permission('rrhh.manage'))):
     start = parse_local_moment(payload.authorized_from, 'inicial')
     end = parse_local_moment(payload.authorized_to, 'final')
-    return save_exit_authorization(
+    return persist_exit_authorization(
         db, employee_id, day, start, end, payload.reason_code, payload.modality,
         payload.detail, payload.sheet_number, actor.id, authorization_id=payload.id)
 
@@ -134,6 +135,6 @@ def save_employee_exit_authorization(employee_id: uuid.UUID, payload: ExitAuthor
     start = parse_local_moment(payload.authorized_from, 'inicial')
     end = parse_local_moment(payload.authorized_to, 'final')
     anchor = start.date()
-    return save_exit_authorization(
+    return persist_exit_authorization(
         db, employee_id, anchor, start, end, payload.reason_code, payload.modality,
         payload.detail, payload.sheet_number, actor.id, authorization_id=payload.id)

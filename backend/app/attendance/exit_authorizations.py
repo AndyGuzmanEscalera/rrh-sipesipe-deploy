@@ -255,4 +255,8 @@ def format_observation(row: ExitAuthorization) -> str:
     else:
         start = row.authorized_from.strftime('%H:%M')
         end = row.authorized_to.strftime('%H:%M')
-    return f'Papeleta — {label} ({start}–{end})'
+    text = f'Papeleta — {label} ({start}–{end})'
+    detail = (row.detail or '').strip()
+    if detail:
+        text = f'{text}: {detail}'
+    return text

@@ -1,8 +1,8 @@
 {
-  "release": "qa-abb488b349e4",
-  "source_sha": "abb488b349e42f19d3e2763c9b086fabea358b6e",
+  "release": "qa-515850983a68",
+  "source_sha": "515850983a68b3b783a3d60af0aabc3b86ab497d",
   "source_branch": "develop",
-  "build_date": "2026-12-07T21:41:08.066169+00:00",
-  "status": "validated",
-  "notes": "develop@abb488b; fix PUT /exit-authorizations (sin recursion 500); papeleta sin numero; Alembic head 0010_exit_auth_papeleta; no server deployment."
+  "build_date": "2026-12-07T21:46:31.622970+00:00",
+  "status": "prepared",
+  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; exact committed runtime; local validation required; no server deployment."
 }

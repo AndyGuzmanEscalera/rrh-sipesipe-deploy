@@ -20,6 +20,7 @@ class DayStatus(str, Enum):
     NO_DATA = "NO_DATA"
     # El día aún no terminó: hay marcaciones pero la jornada sigue abierta.
     IN_PROGRESS = "IN_PROGRESS"
+    JUSTIFIED = "JUSTIFIED"
 
 
 class Severity(str, Enum):
@@ -172,6 +173,17 @@ class IntermediateInterval(FrozenModel):
     requires_review: bool = True
 
 
+class ExitAuthorizationSnapshot(FrozenModel):
+    id: uuid.UUID
+    authorized_from: datetime
+    authorized_to: datetime
+    reason: str
+    sheet_number: str | None = None
+    is_active: bool = True
+    observation: str
+    justified_missing_events: tuple[str, ...] = ()
+
+
 class SpecialScheduleInfo(FrozenModel):
     """Jornada institucional aplicada a una fecha (motivo y horario)."""
     date: date
@@ -227,6 +239,8 @@ class DailyEvaluation(FrozenModel):
     incidents: tuple[Incident, ...] = ()
     suggestions: tuple[Suggestion, ...] = ()
     intermediate_intervals: tuple[IntermediateInterval, ...] = ()
+    exit_authorization: ExitAuthorizationSnapshot | None = None
+    justification_observation: str | None = None
 
 
 class CalendarDay(FrozenModel):
@@ -245,6 +259,7 @@ class PeriodSummary(FrozenModel):
     anomaly_days: int
     no_data_days: int
     in_progress_days: int = 0
+    justified_days: int = 0
     total_records: int
     total_incidents: int
     total_late_seconds: int | None

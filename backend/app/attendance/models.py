@@ -129,6 +129,35 @@ class RecordActivation(Base):
                                                  onupdate=func.now())
 
 
+class ExitAuthorization(Base):
+    """Autorización de ausencia parcial por hoja de salida.
+
+    Independiente del turno usado en la consulta: se ancla al funcionario y a la
+    fecha de asistencia, con el intervalo real autorizado.
+    """
+    __tablename__ = 'attendance_exit_authorizations'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    employee_id_external: Mapped[uuid.UUID] = mapped_column(index=True)
+    attendance_date: Mapped[date] = mapped_column(Date, index=True)
+    authorized_from: Mapped[datetime] = mapped_column(DateTime())
+    authorized_to: Mapped[datetime] = mapped_column(DateTime())
+    reason: Mapped[str] = mapped_column(String(500))
+    sheet_number: Mapped[str | None] = mapped_column(String(100))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_by_user_id_external: Mapped[uuid.UUID | None]
+    updated_by_user_id_external: Mapped[uuid.UUID | None]
+    voided_by_user_id_external: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint('authorized_to > authorized_from', name='ck_exit_auth_range'),
+        Index('uq_exit_auth_active_employee_day', 'employee_id_external', 'attendance_date',
+              unique=True, postgresql_where=text('is_active')),
+    )
+
+
 class RecordActivationAudit(Base):
     """Immutable trail of every activation decision over a mark."""
     __tablename__ = 'attendance_record_activation_audits'

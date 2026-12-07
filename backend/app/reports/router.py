@@ -1,18 +1,23 @@
 import uuid
 from datetime import date
 from typing import Literal
-from fastapi import APIRouter,Depends,Query
+
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
-from app.attendance.models import MarkReview
-from app.core.security import require_permission,make_client
-from app.db.session import get_db
-from app.core.errors import problem
-from app.reports.service import ReportService
-from app.attendance.evaluation_models import IndividualReport
-from app.attendance.interval import parse_moment,report_interval
 
-router=APIRouter(tags=['reports'])
+from app.attendance.exit_authorizations import (
+    parse_local_moment, upsert_exit_authorization, void_exit_authorization,
+)
+from app.attendance.evaluation_models import IndividualReport
+from app.attendance.interval import parse_moment, report_interval
+from app.attendance.models import MarkReview
+from app.core.errors import problem
+from app.core.security import make_client, require_permission
+from app.db.session import get_db
+from app.reports.service import ReportService
+
+router = APIRouter(tags=['reports'])
 
 
 class MarkReviewInput(BaseModel):
@@ -20,6 +25,13 @@ class MarkReviewInput(BaseModel):
     reason: str = Field(min_length=1, max_length=300)
     decisions: dict[str, Literal['active', 'inactive', 'morning_entry', 'morning_exit',
                                  'afternoon_entry', 'final_exit']] = Field(max_length=1000)
+
+
+class ExitAuthorizationInput(BaseModel):
+    authorized_from: str
+    authorized_to: str
+    reason: str = Field(min_length=1, max_length=500)
+    sheet_number: str | None = Field(default=None, max_length=100)
 
 
 @router.put('/rrhh/attendance/employees/{employee_id}/shifts/{shift_id}/days/{day}/review')
@@ -49,7 +61,7 @@ def review_marks(employee_id: uuid.UUID, shift_id: uuid.UUID, day: date, payload
     return {'status': 'saved'}
 
 
-@router.get('/rrhh/attendance/employees/{employee_id}/report',response_model=IndividualReport)
+@router.get('/rrhh/attendance/employees/{employee_id}/report', response_model=IndividualReport)
 def report(employee_id: uuid.UUID, contract_type_id: uuid.UUID | None = None,
            year: int | None = Query(default=None, ge=1901, le=9998),
            month: int | None = Query(default=None, ge=1, le=12),
@@ -60,8 +72,6 @@ def report(employee_id: uuid.UUID, contract_type_id: uuid.UUID | None = None,
            db=Depends(get_db), actor=Depends(require_permission('rrhh.read')), client=Depends(make_client)):
     service = ReportService(db, client)
     if interval_start is not None or interval_end is not None:
-        # Jornada de varios días: un único bloque de trabajo evaluado por
-        # intervalo, que puede cruzar la medianoche.
         if any(value is not None for value in (contract_type_id, year, month, start_date, end_date,
                                                 date_from, date_to, shift_id)):
             raise problem('invalid_report_range', 'Use un único modo de consulta.', 422)
@@ -78,3 +88,18 @@ def report(employee_id: uuid.UUID, contract_type_id: uuid.UUID | None = None,
     if contract_type_id is None or year is None or month is None:
         raise problem('invalid_report_range', 'Indique las dos fechas o el contrato, año y mes.', 422)
     return service.report(employee_id, contract_type_id, year, month, start_date, end_date)
+
+
+@router.put('/rrhh/attendance/employees/{employee_id}/days/{day}/exit-authorization')
+def save_exit_authorization(employee_id: uuid.UUID, day: date, payload: ExitAuthorizationInput,
+                            db=Depends(get_db), actor=Depends(require_permission('rrhh.manage'))):
+    start = parse_local_moment(payload.authorized_from, 'inicial')
+    end = parse_local_moment(payload.authorized_to, 'final')
+    return upsert_exit_authorization(db, employee_id, day, start, end, payload.reason,
+                                     payload.sheet_number, actor.id)
+
+
+@router.delete('/rrhh/attendance/employees/{employee_id}/days/{day}/exit-authorization')
+def annul_exit_authorization(employee_id: uuid.UUID, day: date,
+                             db=Depends(get_db), actor=Depends(require_permission('rrhh.manage'))):
+    return void_exit_authorization(db, employee_id, day, actor.id)

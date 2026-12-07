@@ -1,8 +1,8 @@
 {
-  "release": "qa-1554996084a0",
-  "source_sha": "1554996084a0df3ad23669729473dd3573cc6ab0",
+  "release": "qa-3c5648d3b9f1",
+  "source_sha": "3c5648d3b9f1f9c1297a4ef6540c69f51ec3b387",
   "source_branch": "develop",
-  "build_date": "2026-12-07T11:39:28.0057824-04:00",
+  "build_date": "2026-12-07T17:48:29.674308+00:00",
   "status": "validated",
-  "notes": "Docker QA: API and worker healthy on Alembic 0007; verified local-date refresh, retry after simulated device failure, serialized queue, manual sync and production env validation."
+  "notes": "Exact runtime from develop@3c5648d; Alembic head 0008_exit_authorizations; preserves overnight mark reviews and scheduler; isolated PostgreSQL justification persistence validated; no server deployment."
 }

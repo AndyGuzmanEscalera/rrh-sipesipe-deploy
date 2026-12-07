@@ -16,7 +16,7 @@ from urllib.request import urlopen
 ROOT=Path(__file__).resolve().parents[1]
 PROJECT='rrhh-api-deploy'
 MANIFEST_KEYS={'release','source_sha','source_branch','build_date','status','notes'}
-HEAD='0007_overnight_mark_reviews'
+HEAD='0008_exit_authorizations'
 
 
 class Refusal(RuntimeError): pass

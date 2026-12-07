@@ -9,6 +9,8 @@ from app.core.errors import problem
 from app.attendance.repository import AttendanceRepository,employee_header
 from app.attendance.periods import period_for
 from app.attendance.evaluation import evaluate_day,period_summary,calendar_days
+from app.attendance.exit_authorizations import active_by_date
+from app.attendance.exit_authorization_eval import apply_exit_authorization
 from app.attendance.evaluation_models import EvaluationPeriod,IndividualReport,ShiftHeader,GenerationResult,EmployeeEvaluationSummary,DayStatus
 from app.attendance import special_schedules
 from app.shifts.repository import ShiftRepository, effective_parameters
@@ -104,6 +106,8 @@ class AttendanceService:
             devices,complete=self.repository.report_coverage(
                 employee_id,period.start_date,period.end_exclusive-timedelta(days=1),document)
             today=self.today_fn()
+            auths=active_by_date(self.db,employee_id,period.start_date,
+                                 period.end_exclusive-timedelta(days=1))
             while day<period.end_exclusive:
                 parameters,revision=self.repository.parameters_on(day)
                 if revision: revisions.append(revision)
@@ -129,6 +133,7 @@ class AttendanceService:
                     # visible, aunque no participa del calculo del dia.
                     'original_records':tuple(all_by_day.get(day,())),
                     'excluded_record_ids':tuple(excluded_by_day.get(day,()))})
+                result=apply_exit_authorization(result,auths.get(day))
                 pending.extend(all_issues)
                 days.append(result)
                 day+=timedelta(days=1)
@@ -206,6 +211,7 @@ class AttendanceService:
             employee_id, start, query_period.end_exclusive - timedelta(days=1), document)
         today = self.today_fn()
         now = self.now_fn()
+        auths = active_by_date(self.db, employee_id, start, end)
         days = []
         pending = {}
         for day in dates:
@@ -235,14 +241,15 @@ class AttendanceService:
             requirements = () if covered else (('biometric_coverage',) if devices else ())
             all_issues = tuple(dict.fromkeys((*result.pending_configuration, *issues, *requirements)))
             pending.update(dict.fromkeys(all_issues))
-            days.append(result.model_copy(update={'pending_configuration': all_issues,
+            result = result.model_copy(update={'pending_configuration': all_issues,
                 'parameters_snapshot': values, 'parameters_revision_id': revision,
                 'special_schedule': special_schedules.schedule_info(special) if special is not None else None,
                 # El RAW se conserva completo: la marca desactivada sigue
                 # visible, aunque no participa del calculo del dia.
                 'original_records': tuple(original),
                 'manual_decisions': decisions,
-                'excluded_record_ids': tuple(mark.record_id for mark in original if mark.record_id not in used)}))
+                'excluded_record_ids': tuple(mark.record_id for mark in original if mark.record_id not in used)})
+            days.append(apply_exit_authorization(result, auths.get(day)))
         working = [day.schedule for day in days if day.schedule and day.schedule.events]
         single_shift = bool(working) and all(len(schedule.events) == 2 for schedule in working)
         return IndividualReport(ready=not pending, single_shift=single_shift, employee=header, period=period, period_confirmed=True,

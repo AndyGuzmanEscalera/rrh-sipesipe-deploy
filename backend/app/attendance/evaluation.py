@@ -497,6 +497,7 @@ def period_summary(days):
         normal_days=counts[DayStatus.NORMAL], observation_days=counts[DayStatus.OBSERVATION],
         anomaly_days=counts[DayStatus.ANOMALY], no_data_days=counts[DayStatus.NO_DATA],
         in_progress_days=counts[DayStatus.IN_PROGRESS],
+        justified_days=counts[DayStatus.JUSTIFIED],
         total_records=sum(len(day.original_records) for day in days),
         total_incidents=sum(len(day.incidents) for day in days), total_late_seconds=late,
         total_late_minutes=_minutes(late),

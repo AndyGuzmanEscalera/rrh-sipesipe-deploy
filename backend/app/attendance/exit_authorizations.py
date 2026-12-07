@@ -255,7 +255,4 @@ def format_observation(row: ExitAuthorization) -> str:
     else:
         start = row.authorized_from.strftime('%H:%M')
         end = row.authorized_to.strftime('%H:%M')
-    number = (row.sheet_number or '').strip()
-    if number:
-        return f'Papeleta N. {number} — {label} ({start}–{end})'
     return f'Papeleta — {label} ({start}–{end})'

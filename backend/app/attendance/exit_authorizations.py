@@ -99,9 +99,7 @@ def _validate_payload(reason_code: str, modality: str, detail: str | None,
         raise problem('invalid_exit_authorization', 'El motivo institucional no es válido.', 422)
     if modality not in (MODALITY_HOURS, MODALITY_DAYS):
         raise problem('invalid_exit_authorization', 'La modalidad no es válida.', 422)
-    sheet = (sheet_number or '').strip()
-    if not sheet:
-        raise problem('exit_authorization_sheet_required', 'El número de papeleta es obligatorio.', 422)
+    sheet = (sheet_number or '').strip() or None
     if authorized_to <= authorized_from:
         raise problem('invalid_exit_authorization',
                       'La fecha/hora final debe ser posterior a la inicial.', 422)
@@ -150,7 +148,7 @@ def save_exit_authorization(db, employee_id: uuid.UUID, attendance_date: date,
                       exclude_id=authorization_id) is not None:
         raise problem('exit_authorization_overlap',
                       'El intervalo se solapa con otra papeleta activa.', 422)
-    if _duplicate_sheet(db, employee_id, sheet, exclude_id=authorization_id) is not None:
+    if sheet and _duplicate_sheet(db, employee_id, sheet, exclude_id=authorization_id) is not None:
         raise problem('exit_authorization_duplicate_sheet',
                       'Ya existe una papeleta activa con ese número.', 422)
     label = reason_label(reason_code)
@@ -251,11 +249,13 @@ def void_exit_authorization_by_id(db, employee_id: uuid.UUID, authorization_id: 
 
 def format_observation(row: ExitAuthorization) -> str:
     label = reason_label(row.reason_code, row.reason)
-    number = (row.sheet_number or '').strip() or '-'
     if row.modality == MODALITY_DAYS and row.authorized_to.date() > row.authorized_from.date():
         start = row.authorized_from.strftime('%d/%m %H:%M')
         end = row.authorized_to.strftime('%d/%m %H:%M')
     else:
         start = row.authorized_from.strftime('%H:%M')
         end = row.authorized_to.strftime('%H:%M')
-    return f'Papeleta N. {number} — {label} ({start}–{end})'
+    number = (row.sheet_number or '').strip()
+    if number:
+        return f'Papeleta N. {number} — {label} ({start}–{end})'
+    return f'Papeleta — {label} ({start}–{end})'

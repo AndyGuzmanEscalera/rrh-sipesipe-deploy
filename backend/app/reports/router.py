@@ -35,7 +35,7 @@ class ExitAuthorizationInput(BaseModel):
     reason_code: str = Field(min_length=1, max_length=64)
     modality: Literal['hours', 'days'] = 'hours'
     detail: str | None = Field(default=None, max_length=500)
-    sheet_number: str = Field(min_length=1, max_length=100)
+    sheet_number: str | None = Field(default=None, max_length=100)
     reason: str | None = Field(default=None, max_length=500)
 
 

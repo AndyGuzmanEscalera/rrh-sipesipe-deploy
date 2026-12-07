@@ -1,8 +1,8 @@
 {
-  "release": "qa-e5208d196558",
-  "source_sha": "e5208d1965586f21e95f266591c6b7430c89d70e",
+  "release": "qa-bfda86cbde68",
+  "source_sha": "bfda86cbde68f93d480273c2f8b76085867d5e52",
   "source_branch": "develop",
-  "build_date": "2026-12-07T20:59:48.861436+00:00",
-  "status": "validated",
-  "notes": "develop@e5208d1; Alembic head 0010_exit_auth_papeleta (23 chars); papeletas institucionales; worker healthcheck aligned; isolated PostgreSQL upgrade validated; no server deployment."
+  "build_date": "2026-12-07T21:30:05.950594+00:00",
+  "status": "prepared",
+  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; exact committed runtime; local validation required; no server deployment."
 }

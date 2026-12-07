@@ -22,7 +22,8 @@ def me(actor=Depends(get_actor)):
 
 @router.get('/admin/employees')
 def employees(request:Request,actor=Depends(require_permission('master_data.employees.read')),client=Depends(make_client)):
-    allowed={'page','page_size','search','is_active','include_deleted','unit_id','position_id','available_for_user','except_user_id'}
+    allowed={'page','page_size','search','is_active','include_deleted','unit_id','position_id',
+             'contract_type','contract_type_unspecified','available_for_user','except_user_id'}
     return client.request('admin/employees',{k:v for k,v in request.query_params.items() if k in allowed})
 
 

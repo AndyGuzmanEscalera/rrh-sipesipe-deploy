@@ -9,7 +9,7 @@ from app.shifts.models import Shift,Segment,Assignment,CalendarDay,ShiftAudit,As
 from app.shifts.schemas import ShiftInput,AssignmentInput,CalendarInput
 from app.core.clock import local_today
 from pydantic import BaseModel
-from app.shifts import management
+from app.shifts import employee_directory, management
 
 router=APIRouter(prefix='/rrhh',tags=['shifts'])
 
@@ -51,6 +51,56 @@ def shift_history(shift_id:uuid.UUID,db=Depends(get_db),actor=Depends(require_pe
     management.get_shift(db, shift_id)
     return list(db.scalars(select(ShiftAudit).where(ShiftAudit.shift_id == shift_id)
                            .order_by(ShiftAudit.created_at.desc())))
+
+
+@router.get('/employee-shift-assignments/active-snapshot')
+def assignment_snapshot(as_of: date | None = None, db=Depends(get_db),
+                        actor=Depends(require_permission('rrhh.read'))):
+    snapshot = employee_directory.active_shift_snapshot(db, as_of)
+    return {
+        'as_of': (as_of or local_today()).isoformat(),
+        'items': [
+            {'employee_id': employee_id, **values}
+            for employee_id, values in snapshot.items()
+        ],
+    }
+
+
+@router.get('/employees-directory')
+def employees_directory(
+        page: int = 1,
+        page_size: int = 50,
+        search: str | None = None,
+        is_active: bool | None = True,
+        unit_id: uuid.UUID | None = None,
+        contract_type: str | None = None,
+        contract_type_unspecified: bool = False,
+        shift_id: str | None = None,
+        as_of: date | None = None,
+        db=Depends(get_db),
+        actor=Depends(require_permission('master_data.employees.read')),
+        client=Depends(make_client)):
+    return employee_directory.list_employees_directory(
+        client, db,
+        page=page,
+        page_size=page_size,
+        search=search,
+        is_active=is_active,
+        unit_id=unit_id,
+        contract_type=contract_type,
+        contract_unspecified=contract_type_unspecified,
+        shift_filter=shift_id,
+        as_of=as_of,
+    )
+
+
+@router.post('/employee-shift-assignments/bulk')
+def bulk_replace_assignments(
+        payload: employee_directory.BulkAssignmentInput,
+        db=Depends(get_db),
+        actor=Depends(require_permission('rrhh.manage')),
+        client=Depends(make_client)):
+    return employee_directory.bulk_change_assignments(db, client, payload, actor.id)
 
 
 @router.get('/employee-shift-assignments')

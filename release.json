@@ -1,8 +1,8 @@
 {
-  "release": "qa-8b30de28abc1",
-  "source_sha": "8b30de28abc13e960eb0f204d3fcb0f573d9d270",
+  "release": "qa-da0579215bf2",
+  "source_sha": "da0579215bf204ba857a2c0babba33e0cb813fca",
   "source_branch": "develop",
-  "build_date": "2026-12-07T22:08:39.740516+00:00",
-  "status": "validated",
-  "notes": "develop@8b30de2; asignacion turno empleado vía employee_shift_assignments existente; Alembic head 0010_exit_auth_papeleta (sin migracion nueva); operations tests OK; no server deployment."
+  "build_date": "2026-12-07T22:14:07.803937+00:00",
+  "status": "prepared",
+  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; exact committed runtime; local validation required; no server deployment."
 }

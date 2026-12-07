@@ -29,6 +29,7 @@ class Segment(Base):
     entry_tolerance: Mapped[int | None]
     schedule_name: Mapped[str | None] = mapped_column(String(200))
     ends_next_day: Mapped[bool] = mapped_column(Boolean, default=False)
+    starts_next_day: Mapped[bool] = mapped_column(Boolean, default=False, server_default='false')
     entry_kind: Mapped[str] = mapped_column(String(30))
     exit_kind: Mapped[str] = mapped_column(String(30))
     valid_from: Mapped[date] = mapped_column(Date)

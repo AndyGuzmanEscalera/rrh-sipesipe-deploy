@@ -260,7 +260,8 @@ def _absence_seconds(expected_intervals, presence_intervals):
     return total
 
 
-def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None, now=None, allow_span=False):
+def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None, now=None,
+                 allow_span=False, manual=None):
     marks = tuple(sorted(records, key=lambda mark: (mark.timestamp, mark.record_id)))
     if any(mark.funcionario_id != employee_id for mark in marks):
         raise ValueError("Records must belong to the evaluated employee")
@@ -295,7 +296,30 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
     final_event = expected.get(EventKind.FINAL_EXIT)
     # La jornada sigue abierta si la hora local todavía no llega a la salida esperada.
     in_progress = bool(now is not None and final_event is not None and now < final_event.expected_at)
-    selected, additional = select_principal_marks(units, events, allow_early_final=not in_progress)
+    pinned = {manual[mark.record_id]: mark for mark in marks
+              if manual and manual.get(mark.record_id) in expected}
+    if pinned:
+        pinned_ids = {mark.record_id for mark in pinned.values()}
+        automatic_units = tuple(tuple(mark for mark in unit if mark.record_id not in pinned_ids) for unit in units)
+        automatic_units = tuple(unit for unit in automatic_units if unit)
+    else:
+        automatic_units = units
+    selected, additional = select_principal_marks(automatic_units, events, allow_early_final=not in_progress)
+    if pinned:
+        selected = {kind: mark for kind, mark in selected.items()
+                    if kind not in pinned and mark.record_id not in pinned_ids}
+        selected.update(pinned)
+        for index, event in enumerate(events):
+            mark = selected.get(event.kind)
+            if mark is None or event.kind in pinned:
+                continue
+            if any((other.kind in pinned and pinned[other.kind].timestamp >= mark.timestamp)
+                   for other in events[:index]) or any(
+                   (other.kind in pinned and pinned[other.kind].timestamp <= mark.timestamp)
+                   for other in events[index + 1:]):
+                del selected[event.kind]
+        selected_ids = {mark.record_id for mark in selected.values()}
+        additional = tuple(mark for mark in marks if mark.record_id not in selected_ids)
     final_mark = selected.get(EventKind.FINAL_EXIT)
 
     for unit in units:

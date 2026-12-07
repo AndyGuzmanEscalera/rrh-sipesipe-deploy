@@ -15,12 +15,15 @@ class ShiftBlock(BaseModel):
     model_config = ConfigDict(extra='forbid')
     entry_time: time
     exit_time: time
+    starts_next_day: bool = False
+    ends_next_day: bool = False
     entry_tolerance: int = Field(default=0, strict=True, ge=0, le=1440)
 
     @model_validator(mode='after')
     def valid_hours(self):
         if any(clock.tzinfo or clock.second or clock.microsecond
-               for clock in (self.entry_time, self.exit_time)) or self.entry_time >= self.exit_time:
+               for clock in (self.entry_time, self.exit_time)) or (
+                   (self.starts_next_day, self.entry_time) >= (self.ends_next_day, self.exit_time)):
             raise ValueError('Use horas HH:mm y una salida posterior a la entrada.')
         return self
 
@@ -33,7 +36,11 @@ class ManagedShiftInput(BaseModel):
 
     @model_validator(mode='after')
     def chronological(self):
-        if len(self.blocks) == 2 and self.blocks[0].exit_time >= self.blocks[1].entry_time:
+        first, last = self.blocks[0], self.blocks[-1]
+        if first.starts_next_day or (last.ends_next_day and last.exit_time >= first.entry_time):
+            raise ValueError('El horario debe empezar el mismo día y durar menos de 24 horas.')
+        if len(self.blocks) == 2 and (first.ends_next_day, first.exit_time) >= (
+                last.starts_next_day, last.entry_time):
             raise ValueError('La segunda entrada debe ser posterior a la primera salida.')
         return self
 
@@ -91,6 +98,8 @@ def shift_catalog(db, query=None, active=None, shift_id=None):
                            assigned_count=counts.get(shift.id, 0),
                            blocks=[dict(entry_time=block.start_time.isoformat(timespec='minutes'),
                                         exit_time=block.end_time.isoformat(timespec='minutes'),
+                                        starts_next_day=block.starts_next_day,
+                                        ends_next_day=block.ends_next_day,
                                         entry_tolerance=block.entry_tolerance)
                                    for block in sorted(blocks, key=lambda item: item.sequence)]))
     return result
@@ -137,6 +146,7 @@ def save_shift(db, payload, actor_id, shift_id=None):
     for index, (block, (entry, exit_)) in enumerate(zip(payload.blocks, roles), start=1):
         db.add(Segment(shift_id=row.id, sequence=index, start_time=block.entry_time,
                        end_time=block.exit_time, entry_kind=entry.value, exit_kind=exit_.value,
+                       starts_next_day=block.starts_next_day, ends_next_day=block.ends_next_day,
                        valid_from=effective, valid_to=row.valid_to,
                        entry_tolerance=block.entry_tolerance, schedule_name=payload.name))
     if before is not None:

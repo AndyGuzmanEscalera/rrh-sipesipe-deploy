@@ -1,6 +1,9 @@
 """Orchestrates the unchanged pure evaluator over local, date-effective inputs."""
 import uuid
-from datetime import date,timedelta
+from bisect import bisect_right
+from datetime import date,datetime,time,timedelta
+from sqlalchemy import select
+from app.attendance.models import MarkReview
 from app.core.clock import local_now, local_today
 from app.core.errors import problem
 from app.attendance.repository import AttendanceRepository,employee_header
@@ -151,24 +154,56 @@ class AttendanceService:
         document = self._document_number(employee)
         period = EvaluationPeriod(start_date=start, end_exclusive=end + timedelta(days=1))
         dates = [start + timedelta(days=i) for i in range((end - start).days + 1)]
-        self.specials = special_schedules.active_by_date(self.db, dates)
-        all_marks = self.repository.records(employee_id, period, document)
-        marks, excluded = self._apply_activation_states(all_marks)
-        by_day = {}
-        for record in marks:
-            by_day.setdefault(record.timestamp.date(), []).append(record)
-        all_by_day = {}
-        for record in all_marks:
-            all_by_day.setdefault(record.timestamp.date(), []).append(record)
-        excluded_by_day = {}
-        for record in excluded:
-            excluded_by_day.setdefault(record.timestamp.date(), []).append(record.record_id)
+        if shift_id is not None and (start == date.min or end.year == date.max.year):
+            raise problem('invalid_report_range', 'Seleccione fechas entre los años 1901 y 9998.', 422)
+        surrounding = [start - timedelta(days=1), *dates, period.end_exclusive] if shift_id else dates
+        self.specials = special_schedules.active_by_date(self.db, surrounding)
         if shift_id is None:
             schedules, configured_shifts = self.shifts.report_schedules(employee_id, dates)
+            boundaries = None
         else:
-            schedules, configured_shifts = self.shifts.template_schedules(shift_id, dates)
+            schedules, configured_shifts = self.shifts.template_schedules(shift_id, surrounding)
+            for day, special in self.specials.items():
+                schedules[day] = special_schedules.build_day_schedule(special, day), ()
+            boundaries = []
+            for previous, current in zip(surrounding, surrounding[1:]):
+                boundary = datetime.combine(current, time.min)
+                prior, _ = schedules[previous]
+                following, _ = schedules[current]
+                if prior and prior.cross_day:
+                    last = prior.events[-1]
+                    boundary = last.window_end
+                    if following and following.events:
+                        first = following.events[0].expected_at
+                        midpoint = last.expected_at + max(first - last.expected_at, timedelta()) / 2
+                        boundary = min(boundary, midpoint, first)
+                    boundary = max(boundary, datetime.combine(current, time.min))
+                boundaries.append(boundary)
+        query_period = period
+        if boundaries and boundaries[-1].time() != time.min:
+            query_period = EvaluationPeriod(start_date=start, end_exclusive=period.end_exclusive + timedelta(days=1))
+        all_marks = self.repository.records(employee_id, query_period, document)
+        def workday(record):
+            if boundaries is None:
+                return record.timestamp.date()
+            index = bisect_right(boundaries, record.timestamp) - 1
+            return dates[index] if 0 <= index < len(dates) else None
+
+        _, excluded = self._apply_activation_states(all_marks)
+        inactive = {record.record_id for record in excluded}
+        all_by_day = {}
+        for record in all_marks:
+            all_by_day.setdefault(workday(record), []).append(record)
+        reviews = {}
+        if shift_id is not None:
+            for review in self.db.scalars(select(MarkReview).where(
+                MarkReview.employee_id == employee_id, MarkReview.shift_id == shift_id,
+                MarkReview.day.between(start, end),
+            ).distinct(MarkReview.day).order_by(MarkReview.day, MarkReview.id.desc())):
+                reviews[review.day] = review.decisions
         parameters = self.repository.report_parameters(dates)
-        devices, complete = self.repository.report_coverage(employee_id, start, end, document)
+        devices, complete = self.repository.report_coverage(
+            employee_id, start, query_period.end_exclusive - timedelta(days=1), document)
         today = self.today_fn()
         now = self.now_fn()
         days = []
@@ -185,8 +220,18 @@ class AttendanceService:
                 issues = ()
             else:
                 values = effective_parameters(schedule, values)
-            covered = bool(devices) and day < today and devices <= complete.get(day, set())
-            result = evaluate_day(employee_id, day, schedule, values, by_day.get(day, ()), covered, now)
+            coverage_end = schedule.events[-1].expected_at.date() if schedule and schedule.events else day
+            covered = bool(devices) and coverage_end < today and all(
+                devices <= complete.get(day + timedelta(days=offset), set())
+                for offset in range((coverage_end - day).days + 1))
+            decisions = reviews.get(day, {})
+            original = all_by_day.get(day, ())
+            active = tuple(mark for mark in original
+                           if decisions.get(mark.record_id) != 'inactive'
+                           and (mark.record_id in decisions or mark.record_id not in inactive))
+            used = {mark.record_id for mark in active}
+            result = evaluate_day(employee_id, day, schedule, values, active, covered, now,
+                                  allow_span=boundaries is not None, manual=decisions)
             requirements = () if covered else (('biometric_coverage',) if devices else ())
             all_issues = tuple(dict.fromkeys((*result.pending_configuration, *issues, *requirements)))
             pending.update(dict.fromkeys(all_issues))
@@ -195,8 +240,9 @@ class AttendanceService:
                 'special_schedule': special_schedules.schedule_info(special) if special is not None else None,
                 # El RAW se conserva completo: la marca desactivada sigue
                 # visible, aunque no participa del calculo del dia.
-                'original_records': tuple(all_by_day.get(day, ())),
-                'excluded_record_ids': tuple(excluded_by_day.get(day, ()))}))
+                'original_records': tuple(original),
+                'manual_decisions': decisions,
+                'excluded_record_ids': tuple(mark.record_id for mark in original if mark.record_id not in used)}))
         working = [day.schedule for day in days if day.schedule and day.schedule.events]
         single_shift = bool(working) and all(len(schedule.events) == 2 for schedule in working)
         return IndividualReport(ready=not pending, single_shift=single_shift, employee=header, period=period, period_confirmed=True,

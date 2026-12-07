@@ -1,6 +1,10 @@
 import uuid
 from datetime import date
+from typing import Literal
 from fastapi import APIRouter,Depends,Query
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
+from app.attendance.models import MarkReview
 from app.core.security import require_permission,make_client
 from app.db.session import get_db
 from app.core.errors import problem
@@ -9,6 +13,40 @@ from app.attendance.evaluation_models import IndividualReport
 from app.attendance.interval import parse_moment,report_interval
 
 router=APIRouter(tags=['reports'])
+
+
+class MarkReviewInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
+    reason: str = Field(min_length=1, max_length=300)
+    decisions: dict[str, Literal['active', 'inactive', 'morning_entry', 'morning_exit',
+                                 'afternoon_entry', 'final_exit']] = Field(max_length=1000)
+
+
+@router.put('/rrhh/attendance/employees/{employee_id}/shifts/{shift_id}/days/{day}/review')
+def review_marks(employee_id: uuid.UUID, shift_id: uuid.UUID, day: date, payload: MarkReviewInput,
+                 db=Depends(get_db), actor=Depends(require_permission('rrhh.manage')),
+                 client=Depends(make_client)):
+    scope = f'{employee_id}:{shift_id}:{day}'
+    db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))'), {'scope': scope})
+    result = ReportService(db, client).report_range(employee_id, day, day, shift_id=shift_id).days[0]
+    records = {mark.record_id: mark for mark in result.original_records}
+    order = {event.kind.value: index for index, event in enumerate(result.schedule.events)} if result.schedule else {}
+    assigned = {}
+    for record_id, decision in payload.decisions.items():
+        if record_id not in records:
+            raise problem('invalid_review_record', 'La marcación no pertenece a esta jornada.', 422)
+        if decision in ('active', 'inactive'):
+            continue
+        if decision not in order or decision in assigned:
+            raise problem('invalid_review_slot', 'Cada horario admite una sola marcación.', 422)
+        assigned[decision] = records[record_id].timestamp
+    stamps = [assigned[kind] for kind in order if kind in assigned]
+    if any(left >= right for left, right in zip(stamps, stamps[1:])):
+        raise problem('invalid_review_order', 'Ordene las marcaciones de entrada y salida cronológicamente.', 422)
+    db.add(MarkReview(employee_id=employee_id, shift_id=shift_id, day=day,
+                      decisions=payload.decisions, reason=payload.reason, actor_user_id=actor.id))
+    db.commit()
+    return {'status': 'saved'}
 
 
 @router.get('/rrhh/attendance/employees/{employee_id}/report',response_model=IndividualReport)

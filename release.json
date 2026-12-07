@@ -1,8 +1,8 @@
 {
-  "release": "qa-80ecdb9d4f68",
-  "source_sha": "80ecdb9d4f6815678fef75f533a00beace9ae46d",
+  "release": "qa-00d25cecf2d5",
+  "source_sha": "00d25cecf2d58a3e18409976ed8377ce705cae60",
   "source_branch": "develop",
-  "build_date": "2026-12-07T11:19:07.7713307-04:00",
+  "build_date": "2026-12-07T11:31:29.5842988-04:00",
   "status": "validated",
-  "notes": "Docker QA: API and worker healthy; verified 11 minutes of afternoon lateness, 15 combined, and Gestor employee creation and contract update."
+  "notes": "Docker QA: migrated to 0007_overnight_mark_reviews; API and worker healthy; synthetic one- and two-block midnight evaluations and audited reviews verified."
 }

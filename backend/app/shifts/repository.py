@@ -79,25 +79,33 @@ class ShiftRepository:
 
     @staticmethod
     def _schedule_for(day, shift, name, segments):
-        if any(segment.ends_next_day for segment in segments):
+        cross_day = any(segment.ends_next_day for segment in segments)
+        if cross_day and any(segment.entry_tolerance is None for segment in segments):
             return None, ('overnight_shift_policy',)
         try:
             events = []
             for segment in segments:
-                for key, clock in ((segment.entry_kind, segment.start_time),
-                                   (segment.exit_kind, segment.end_time)):
+                for key, clock, next_day in (
+                    (segment.entry_kind, segment.start_time, segment.starts_next_day),
+                    (segment.exit_kind, segment.end_time, segment.ends_next_day),
+                ):
                     kind = EventKind(key)
                     if segment.entry_tolerance is None:
                         lower, upper = (datetime.combine(day, time.fromisoformat(value) if isinstance(value, str) else value)
                                         for value in shift.windows[key])
                         events.append(ExpectedEvent(kind=kind, expected_at=datetime.combine(day, clock),
                                                     window_start=lower, window_end=upper))
+                    elif cross_day:
+                        moment = datetime.combine(day + timedelta(days=int(next_day)), clock)
+                        events.append(ExpectedEvent(kind=kind, expected_at=moment,
+                                                    window_start=moment - timedelta(hours=4),
+                                                    window_end=moment + timedelta(hours=4)))
                     else:
                         events.append(workday_event(day, kind, clock))
             tolerances = tuple(segment.entry_tolerance for segment in segments) if all(
                 segment.entry_tolerance is not None for segment in segments) else ()
             return DaySchedule(day=day, shift_id=str(shift.id), name=name,
-                               events=tuple(events), entry_tolerances=tolerances), ()
+                               events=tuple(events), entry_tolerances=tolerances, cross_day=cross_day), ()
         except (ValueError, KeyError):
             return None, ('association_windows',)
 

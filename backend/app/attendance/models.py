@@ -95,6 +95,19 @@ class SpecialScheduleAudit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class MarkReview(Base):
+    __tablename__ = 'attendance_mark_reviews'
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    employee_id: Mapped[uuid.UUID]
+    shift_id: Mapped[uuid.UUID]
+    day: Mapped[date] = mapped_column(Date)
+    decisions: Mapped[dict] = mapped_column(JSONB)
+    reason: Mapped[str] = mapped_column(String(300))
+    actor_user_id: Mapped[uuid.UUID]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index('ix_attendance_mark_reviews_scope', 'employee_id', 'shift_id', 'day', 'id'),)
+
+
 class RecordActivation(Base):
     """Decision taken over an individual biometric mark.
 

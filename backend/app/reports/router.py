@@ -7,7 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
 from app.attendance.exit_authorizations import (
-    parse_local_moment, upsert_exit_authorization, void_exit_authorization,
+    parse_local_moment, save_exit_authorization, void_exit_authorization,
+    void_exit_authorization_by_id,
 )
 from app.attendance.evaluation_models import IndividualReport
 from app.attendance.interval import parse_moment, report_interval
@@ -28,6 +29,7 @@ class MarkReviewInput(BaseModel):
 
 
 class ExitAuthorizationInput(BaseModel):
+    id: uuid.UUID | None = None
     authorized_from: str
     authorized_to: str
     reason: str = Field(min_length=1, max_length=500)
@@ -95,11 +97,19 @@ def save_exit_authorization(employee_id: uuid.UUID, day: date, payload: ExitAuth
                             db=Depends(get_db), actor=Depends(require_permission('rrhh.manage'))):
     start = parse_local_moment(payload.authorized_from, 'inicial')
     end = parse_local_moment(payload.authorized_to, 'final')
-    return upsert_exit_authorization(db, employee_id, day, start, end, payload.reason,
-                                     payload.sheet_number, actor.id)
+    return save_exit_authorization(db, employee_id, day, start, end, payload.reason,
+                                   payload.sheet_number, actor.id,
+                                   authorization_id=payload.id)
 
 
 @router.delete('/rrhh/attendance/employees/{employee_id}/days/{day}/exit-authorization')
 def annul_exit_authorization(employee_id: uuid.UUID, day: date,
                              db=Depends(get_db), actor=Depends(require_permission('rrhh.manage'))):
     return void_exit_authorization(db, employee_id, day, actor.id)
+
+
+@router.delete('/rrhh/attendance/employees/{employee_id}/exit-authorization/{authorization_id}')
+def annul_exit_authorization_by_id(employee_id: uuid.UUID, authorization_id: uuid.UUID,
+                                   db=Depends(get_db),
+                                   actor=Depends(require_permission('rrhh.manage'))):
+    return void_exit_authorization_by_id(db, employee_id, authorization_id, actor.id)

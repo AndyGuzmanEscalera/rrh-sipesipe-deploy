@@ -240,6 +240,7 @@ class DailyEvaluation(FrozenModel):
     suggestions: tuple[Suggestion, ...] = ()
     intermediate_intervals: tuple[IntermediateInterval, ...] = ()
     exit_authorization: ExitAuthorizationSnapshot | None = None
+    exit_authorizations: tuple[ExitAuthorizationSnapshot, ...] = ()
     justification_observation: str | None = None
 
 

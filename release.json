@@ -1,8 +1,8 @@
 {
-  "release": "qa-3c5648d3b9f1",
-  "source_sha": "3c5648d3b9f1f9c1297a4ef6540c69f51ec3b387",
+  "release": "qa-5f29c632e347",
+  "source_sha": "5f29c632e347abc57b3a12d99b00539818349807",
   "source_branch": "develop",
-  "build_date": "2026-12-07T17:48:29.674308+00:00",
+  "build_date": "2026-12-07T19:23:44.154058+00:00",
   "status": "validated",
-  "notes": "Exact runtime from develop@3c5648d; Alembic head 0008_exit_authorizations; preserves overnight mark reviews and scheduler; isolated PostgreSQL justification persistence validated; no server deployment."
+  "notes": "Runtime from develop@5f29c632; Alembic head 0009_exit_authorizations_multiple; multiple exit authorizations; prepare_deploy --exact-runtime and single-head check validated; no server deployment."
 }

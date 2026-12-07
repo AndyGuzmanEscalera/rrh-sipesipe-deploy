@@ -1,11 +1,11 @@
 """Persistencia de hojas de salida autorizadas."""
 import uuid
-from datetime import date, datetime
+from collections import defaultdict
+from datetime import date, datetime, timezone
 
 from sqlalchemy import select
 
 from app.attendance.models import ExitAuthorization
-from datetime import timezone
 from app.core.errors import problem
 
 
@@ -25,16 +25,29 @@ def _row_output(row: ExitAuthorization) -> dict:
     }
 
 
-def active_by_date(db, employee_id: uuid.UUID, start: date, end: date) -> dict[date, ExitAuthorization]:
+def active_lists_by_date(db, employee_id: uuid.UUID, start: date, end: date) -> dict[date, list[ExitAuthorization]]:
     rows = db.scalars(
         select(ExitAuthorization).where(
             ExitAuthorization.employee_id_external == employee_id,
             ExitAuthorization.attendance_date >= start,
             ExitAuthorization.attendance_date <= end,
             ExitAuthorization.is_active.is_(True),
+        ).order_by(
+            ExitAuthorization.attendance_date,
+            ExitAuthorization.authorized_from,
+            ExitAuthorization.created_at,
         )
     )
-    return {row.attendance_date: row for row in rows}
+    grouped: dict[date, list[ExitAuthorization]] = defaultdict(list)
+    for row in rows:
+        grouped[row.attendance_date].append(row)
+    return dict(grouped)
+
+
+def active_by_date(db, employee_id: uuid.UUID, start: date, end: date) -> dict[date, ExitAuthorization]:
+    """Compatibilidad: primer registro activo por fecha."""
+    grouped = active_lists_by_date(db, employee_id, start, end)
+    return {day: items[0] for day, items in grouped.items() if items}
 
 
 def parse_local_moment(value: str, label: str) -> datetime:
@@ -48,30 +61,45 @@ def parse_local_moment(value: str, label: str) -> datetime:
     return parsed
 
 
-def upsert_exit_authorization(db, employee_id: uuid.UUID, attendance_date: date,
-                              authorized_from: datetime, authorized_to: datetime,
-                              reason: str, sheet_number: str | None, actor_id: uuid.UUID):
-    reason = (reason or '').strip()
-    if not reason:
-        raise problem('exit_authorization_reason_required', 'El motivo es obligatorio.', 422)
+def _validate_interval(attendance_date: date, authorized_from: datetime, authorized_to: datetime):
     if authorized_to <= authorized_from:
         raise problem('invalid_exit_authorization',
-                      'La hora final debe ser posterior a la inicial.', 422)
+                      'La hora de retorno debe ser posterior a la hora de salida.', 422)
     if authorized_from.date() != attendance_date and authorized_to.date() != attendance_date:
-        # Debe tocar el día evaluado (turnos nocturnos pueden cruzar medianoche).
         if not (authorized_from.date() <= attendance_date <= authorized_to.date()):
             raise problem('invalid_exit_authorization',
                           'El intervalo debe corresponder a la fecha de asistencia.', 422)
 
-    row = db.scalar(
-        select(ExitAuthorization).where(
-            ExitAuthorization.employee_id_external == employee_id,
-            ExitAuthorization.attendance_date == attendance_date,
-            ExitAuthorization.is_active.is_(True),
-        )
+
+def _overlap_query(db, employee_id: uuid.UUID, attendance_date: date, start: datetime, end: datetime,
+                   exclude_id: uuid.UUID | None = None):
+    query = select(ExitAuthorization).where(
+        ExitAuthorization.employee_id_external == employee_id,
+        ExitAuthorization.attendance_date == attendance_date,
+        ExitAuthorization.is_active.is_(True),
+        ExitAuthorization.authorized_from < end,
+        ExitAuthorization.authorized_to > start,
     )
+    if exclude_id is not None:
+        query = query.where(ExitAuthorization.id != exclude_id)
+    return db.scalars(query).first()
+
+
+def save_exit_authorization(db, employee_id: uuid.UUID, attendance_date: date,
+                            authorized_from: datetime, authorized_to: datetime,
+                            reason: str, sheet_number: str | None, actor_id: uuid.UUID,
+                            authorization_id: uuid.UUID | None = None):
+    reason = (reason or '').strip()
+    if not reason:
+        raise problem('exit_authorization_reason_required', 'El motivo es obligatorio.', 422)
+    _validate_interval(attendance_date, authorized_from, authorized_to)
     sheet_number = sheet_number.strip() if sheet_number and sheet_number.strip() else None
-    if row is None:
+    if _overlap_query(db, employee_id, attendance_date, authorized_from, authorized_to,
+                      exclude_id=authorization_id) is not None:
+        raise problem('exit_authorization_overlap',
+                      'El intervalo se solapa con otra hoja de salida activa.', 422)
+
+    if authorization_id is None:
         row = ExitAuthorization(
             employee_id_external=employee_id,
             attendance_date=attendance_date,
@@ -84,6 +112,17 @@ def upsert_exit_authorization(db, employee_id: uuid.UUID, attendance_date: date,
         )
         db.add(row)
     else:
+        row = db.scalar(
+            select(ExitAuthorization).where(
+                ExitAuthorization.id == authorization_id,
+                ExitAuthorization.employee_id_external == employee_id,
+                ExitAuthorization.attendance_date == attendance_date,
+            )
+        )
+        if row is None:
+            raise problem('exit_authorization_not_found', 'No se encontró la autorización.', 404)
+        if not row.is_active:
+            raise problem('exit_authorization_not_found', 'La autorización ya está anulada.', 404)
         row.authorized_from = authorized_from
         row.authorized_to = authorized_to
         row.reason = reason
@@ -94,16 +133,47 @@ def upsert_exit_authorization(db, employee_id: uuid.UUID, attendance_date: date,
     return _row_output(row)
 
 
+def upsert_exit_authorization(db, employee_id: uuid.UUID, attendance_date: date,
+                              authorized_from: datetime, authorized_to: datetime,
+                              reason: str, sheet_number: str | None, actor_id: uuid.UUID,
+                              authorization_id: uuid.UUID | None = None):
+    return save_exit_authorization(
+        db, employee_id, attendance_date, authorized_from, authorized_to,
+        reason, sheet_number, actor_id, authorization_id=authorization_id,
+    )
+
+
 def void_exit_authorization(db, employee_id: uuid.UUID, attendance_date: date, actor_id: uuid.UUID):
-    row = db.scalar(
+    rows = list(db.scalars(
         select(ExitAuthorization).where(
             ExitAuthorization.employee_id_external == employee_id,
             ExitAuthorization.attendance_date == attendance_date,
             ExitAuthorization.is_active.is_(True),
         )
+    ))
+    if not rows:
+        raise problem('exit_authorization_not_found', 'No hay una justificación activa.', 404)
+    for row in rows:
+        row.is_active = False
+        row.voided_by_user_id_external = actor_id
+        row.voided_at = datetime.now(timezone.utc)
+        row.updated_by_user_id_external = actor_id
+    db.commit()
+    db.refresh(rows[0])
+    return _row_output(rows[0])
+
+
+def void_exit_authorization_by_id(db, employee_id: uuid.UUID, authorization_id: uuid.UUID,
+                                  actor_id: uuid.UUID):
+    row = db.scalar(
+        select(ExitAuthorization).where(
+            ExitAuthorization.id == authorization_id,
+            ExitAuthorization.employee_id_external == employee_id,
+            ExitAuthorization.is_active.is_(True),
+        )
     )
     if row is None:
-        raise problem('exit_authorization_not_found', 'No hay una justificación activa.', 404)
+        raise problem('exit_authorization_not_found', 'No se encontró la autorización activa.', 404)
     row.is_active = False
     row.voided_by_user_id_external = actor_id
     row.voided_at = datetime.now(timezone.utc)
@@ -116,7 +186,7 @@ def void_exit_authorization(db, employee_id: uuid.UUID, attendance_date: date, a
 def format_observation(row: ExitAuthorization) -> str:
     start = row.authorized_from.strftime('%H:%M')
     end = row.authorized_to.strftime('%H:%M')
-    base = f'Hoja de salida autorizada de {start} a {end} — {row.reason.strip()}'
+    base = f'Hoja de salida autorizada de {start} a {end} - {row.reason.strip()}'
     if row.sheet_number:
-        return f'{base} (N.º {row.sheet_number})'
+        return f'{base} (N. {row.sheet_number})'
     return base

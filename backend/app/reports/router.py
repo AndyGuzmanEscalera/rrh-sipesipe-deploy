@@ -7,8 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
 from app.attendance.exit_authorizations import (
-    parse_local_moment, save_exit_authorization, void_exit_authorization,
-    void_exit_authorization_by_id,
+    list_exit_authorizations, parse_local_moment, save_exit_authorization,
+    void_exit_authorization, void_exit_authorization_by_id,
 )
 from app.attendance.evaluation_models import IndividualReport
 from app.attendance.interval import parse_moment, report_interval
@@ -32,8 +32,11 @@ class ExitAuthorizationInput(BaseModel):
     id: uuid.UUID | None = None
     authorized_from: str
     authorized_to: str
-    reason: str = Field(min_length=1, max_length=500)
-    sheet_number: str | None = Field(default=None, max_length=100)
+    reason_code: str = Field(min_length=1, max_length=64)
+    modality: Literal['hours', 'days'] = 'hours'
+    detail: str | None = Field(default=None, max_length=500)
+    sheet_number: str = Field(min_length=1, max_length=100)
+    reason: str | None = Field(default=None, max_length=500)
 
 
 @router.put('/rrhh/attendance/employees/{employee_id}/shifts/{shift_id}/days/{day}/review')
@@ -97,9 +100,9 @@ def save_exit_authorization(employee_id: uuid.UUID, day: date, payload: ExitAuth
                             db=Depends(get_db), actor=Depends(require_permission('rrhh.manage'))):
     start = parse_local_moment(payload.authorized_from, 'inicial')
     end = parse_local_moment(payload.authorized_to, 'final')
-    return save_exit_authorization(db, employee_id, day, start, end, payload.reason,
-                                   payload.sheet_number, actor.id,
-                                   authorization_id=payload.id)
+    return save_exit_authorization(
+        db, employee_id, day, start, end, payload.reason_code, payload.modality,
+        payload.detail, payload.sheet_number, actor.id, authorization_id=payload.id)
 
 
 @router.delete('/rrhh/attendance/employees/{employee_id}/days/{day}/exit-authorization')
@@ -113,3 +116,24 @@ def annul_exit_authorization_by_id(employee_id: uuid.UUID, authorization_id: uui
                                    db=Depends(get_db),
                                    actor=Depends(require_permission('rrhh.manage'))):
     return void_exit_authorization_by_id(db, employee_id, authorization_id, actor.id)
+
+
+@router.get('/rrhh/attendance/employees/{employee_id}/exit-authorizations')
+def employee_exit_authorizations(employee_id: uuid.UUID,
+                                 date_from: date | None = None, date_to: date | None = None,
+                                 include_voided: bool = Query(default=False),
+                                 db=Depends(get_db),
+                                 actor=Depends(require_permission('rrhh.read'))):
+    return list_exit_authorizations(db, employee_id, date_from, date_to, include_voided)
+
+
+@router.put('/rrhh/attendance/employees/{employee_id}/exit-authorizations')
+def save_employee_exit_authorization(employee_id: uuid.UUID, payload: ExitAuthorizationInput,
+                                     db=Depends(get_db),
+                                     actor=Depends(require_permission('rrhh.manage'))):
+    start = parse_local_moment(payload.authorized_from, 'inicial')
+    end = parse_local_moment(payload.authorized_to, 'final')
+    anchor = start.date()
+    return save_exit_authorization(
+        db, employee_id, anchor, start, end, payload.reason_code, payload.modality,
+        payload.detail, payload.sheet_number, actor.id, authorization_id=payload.id)

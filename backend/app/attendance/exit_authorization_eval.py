@@ -5,7 +5,7 @@ from app.attendance.evaluation_models import (
     DailyEvaluation, DayStatus, EventKind, ExitAuthorizationSnapshot,
     IncidentType, Severity,
 )
-from app.attendance.exit_authorizations import ExitAuthorization, format_observation
+from app.attendance.exit_authorizations import ExitAuthorization, format_observation, interval_for_day
 
 
 def _event_covered(event, auth_start, auth_end) -> bool:
@@ -75,7 +75,13 @@ def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization]) -> DailyEval
 
     events = day.schedule.events
     event_by_kind = {event.kind: event for event in events}
-    auth_ranges = [(row.authorized_from, row.authorized_to) for row in rows]
+    auth_ranges = []
+    for row in rows:
+        clipped = interval_for_day(row, day.date)
+        if clipped is not None:
+            auth_ranges.append(clipped)
+    if not auth_ranges:
+        return day
 
     def covered_by_any(event) -> bool:
         return any(_event_covered(event, start, end) for start, end in auth_ranges)
@@ -116,9 +122,8 @@ def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization]) -> DailyEval
                 mark_presence.append((entry_stamp, exit_stamp))
 
     presence_intervals = list(mark_presence)
-    for row in rows:
-        presence_intervals.extend(
-            _authorized_presence(row.authorized_from, row.authorized_to, expected_intervals))
+    for start, end in auth_ranges:
+        presence_intervals.extend(_authorized_presence(start, end, expected_intervals))
     presence_intervals = _merge_intervals(presence_intervals)
 
     absence_seconds = None

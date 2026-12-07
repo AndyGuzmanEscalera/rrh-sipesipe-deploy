@@ -142,6 +142,9 @@ class ExitAuthorization(Base):
     authorized_from: Mapped[datetime] = mapped_column(DateTime())
     authorized_to: Mapped[datetime] = mapped_column(DateTime())
     reason: Mapped[str] = mapped_column(String(500))
+    reason_code: Mapped[str | None] = mapped_column(String(64))
+    modality: Mapped[str] = mapped_column(String(10), default='hours')
+    detail: Mapped[str | None] = mapped_column(String(500))
     sheet_number: Mapped[str | None] = mapped_column(String(100))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     created_by_user_id_external: Mapped[uuid.UUID | None]
@@ -153,8 +156,6 @@ class ExitAuthorization(Base):
     voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         CheckConstraint('authorized_to > authorized_from', name='ck_exit_auth_range'),
-        Index('uq_exit_auth_active_employee_day', 'employee_id_external', 'attendance_date',
-              unique=True, postgresql_where=text('is_active')),
     )
 
 

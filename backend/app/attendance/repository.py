@@ -3,7 +3,8 @@ from datetime import date,datetime,time
 from sqlalchemy import select,or_,func
 from pydantic import ValidationError
 from app.attendance.models import Parameters,Policy,RecordActivation
-from app.attendance.evaluation_models import EmployeeHeader,EvaluationParameters,RawMark
+from app.attendance.evaluation_models import EmployeeHeader, EvaluationParameters, RawMark
+from app.core.identifiers import normalize_institutional_identifier, is_valid_institutional_identifier
 from app.biometric.models import Record,Coverage
 
 def applicable(model,day):
@@ -76,7 +77,7 @@ class AttendanceRepository:
         La identidad es el CI: los vínculos y los UUID históricos
         no intervienen. Se ignoran los espacios exteriores del CI.
         """
-        document=(document_number or '').strip()
+        document = normalize_institutional_identifier(document_number)
 
         if not document:
             raise ValueError('The official has no institutional CI')
@@ -158,7 +159,7 @@ class AttendanceRepository:
         chronological order. ``employee_id`` only identifies the official
         inside the report; it never filters.
         """
-        document=(document_number or '').strip()
+        document = normalize_institutional_identifier(document_number)
 
         if not document:
             raise ValueError('The official has no institutional CI')
@@ -203,7 +204,7 @@ class AttendanceRepository:
 
         Se ignoran los espacios exteriores del CI almacenado.
         """
-        document=(document_number or '').strip()
+        document = normalize_institutional_identifier(document_number)
 
         if not document:
             raise ValueError('The official has no institutional CI')
@@ -244,7 +245,7 @@ class AttendanceRepository:
 
         Se ignoran los espacios exteriores del CI almacenado.
         """
-        document=(document_number or '').strip()
+        document = normalize_institutional_identifier(document_number)
 
         if not document:
             raise ValueError('The official has no institutional CI')
@@ -273,6 +274,15 @@ class AttendanceRepository:
             else (None,('biometric_coverage',))
         )
 
+def _contract_type_label(employee) -> str | None:
+    contract = getattr(employee, 'contract_type', None)
+    if contract is None:
+        return None
+    if hasattr(contract, 'value'):
+        return str(contract.value)
+    return str(contract)
+
+
 def employee_header(employee):
     return EmployeeHeader(
         id=employee.id,
@@ -281,5 +291,7 @@ def employee_header(employee):
         unit_id=employee.unit_id,
         unit_name=employee.unit_name,
         position_id=employee.position_id,
-        position_name=employee.position_name
+        position_name=employee.position_name,
+        contract_type_name=_contract_type_label(employee),
+        is_active=getattr(employee, 'is_active', True),
     )

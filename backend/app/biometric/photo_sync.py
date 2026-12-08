@@ -239,7 +239,9 @@ def execute_photo_sync(job_id: uuid.UUID, bearer: str, *, factory=session_factor
                     return
                 plan = _photo_plan(job)
                 stats = plan['photo_sync']
-                ci = (employee.document_number or '').strip()
+                from app.core.identifiers import normalize_institutional_identifier
+
+                ci = normalize_institutional_identifier(employee.document_number)
                 if not ci:
                     stats['errors'] += 1
                     job.error_message = 'Se omitieron funcionarios sin CI vigente.'

@@ -8,7 +8,9 @@ from app.core.clock import local_now, local_today
 from app.core.errors import problem
 from app.attendance.repository import AttendanceRepository,employee_header
 from app.attendance.periods import period_for
-from app.attendance.evaluation import evaluate_day,period_summary,calendar_days
+from app.attendance.evaluation import evaluate_day, period_summary, calendar_days
+from app.attendance.evaluation_timing import evaluation_day_closed
+from app.core.identifiers import normalize_institutional_identifier, is_valid_institutional_identifier
 from app.attendance.exit_authorizations import active_lists_by_date
 from app.attendance.exit_authorization_eval import apply_exit_authorizations
 from app.attendance.evaluation_models import EvaluationPeriod,IndividualReport,ShiftHeader,GenerationResult,EmployeeEvaluationSummary,DayStatus
@@ -44,11 +46,14 @@ class AttendanceService:
         Es el unico criterio valido para encontrar sus marcaciones: si el
         funcionario no tiene CI no hay busqueda alternativa posible.
         """
-        document=(employee.document_number or '').strip()
-        if not document:
-            raise problem('biometric_document_number_required',
+        document = normalize_institutional_identifier(employee.document_number)
+        if not is_valid_institutional_identifier(document):
+            raise problem(
+                'biometric_document_number_required',
                 'El funcionario no tiene CI registrado en Correspondencia; '
-                'sin CI no se pueden recuperar sus marcaciones biometricas.',422)
+                'sin CI no se pueden recuperar sus marcaciones biometricas.',
+                422,
+            )
         return document
 
     def context(self,contract_id,year,month):
@@ -106,10 +111,11 @@ class AttendanceService:
             # del CI: un dia sin marcaciones no es un problema de configuracion.
             devices,complete=self.repository.report_coverage(
                 employee_id,period.start_date,period.end_exclusive-timedelta(days=1),document)
-            today=self.today_fn()
-            auths=active_lists_by_date(self.db,employee_id,period.start_date,
-                                       period.end_exclusive-timedelta(days=1))
-            while day<period.end_exclusive:
+            today = self.today_fn()
+            now = self.now_fn()
+            auths = active_lists_by_date(
+                self.db, employee_id, period.start_date, period.end_exclusive - timedelta(days=1))
+            while day < period.end_exclusive:
                 parameters,revision=self.repository.parameters_on(day)
                 if revision: revisions.append(revision)
                 schedule,issues=schedules[day]
@@ -122,10 +128,20 @@ class AttendanceService:
                     issues=()
                 else:
                     parameters=effective_parameters(schedule,parameters)
-                covered=bool(devices) and day<today and devices<=complete.get(day,set())
-                result=evaluate_day(employee_id,day,schedule,parameters,by_day.get(day,()),covered,self.now_fn())
-                # Keep all institutionally pending decisions, including exit policy.
-                requirements=() if covered else (('biometric_coverage',) if devices else ())
+                closed = evaluation_day_closed(day, schedule, today, now)
+                devices_complete = bool(devices) and devices <= complete.get(day, set())
+                if closed and devices_complete:
+                    coverage_flag = True
+                elif not closed:
+                    coverage_flag = None
+                else:
+                    coverage_flag = False
+                result = evaluate_day(
+                    employee_id, day, schedule, parameters, by_day.get(day, ()), coverage_flag, now)
+                if coverage_flag is False and devices:
+                    requirements = ('biometric_coverage',)
+                else:
+                    requirements = ()
                 all_issues=tuple(dict.fromkeys((*result.pending_configuration,*issues,*requirements)))
                 result=result.model_copy(update={'pending_configuration':all_issues,
                     'parameters_snapshot':parameters,'parameters_revision_id':revision.id if revision else None,
@@ -229,19 +245,30 @@ class AttendanceService:
                 issues = ()
             else:
                 values = effective_parameters(schedule, values)
-            coverage_end = schedule.events[-1].expected_at.date() if schedule and schedule.events else day
-            covered = bool(devices) and coverage_end < today and all(
+            coverage_end = (
+                schedule.events[-1].expected_at.date()
+                if schedule and schedule.events else day)
+            devices_complete = bool(devices) and all(
                 devices <= complete.get(day + timedelta(days=offset), set())
                 for offset in range((coverage_end - day).days + 1))
+            closed = evaluation_day_closed(day, schedule, today, now)
+            if closed and devices_complete:
+                coverage_flag = True
+            elif not closed:
+                coverage_flag = None
+            else:
+                coverage_flag = False
             decisions = reviews.get(day, {})
             original = all_by_day.get(day, ())
             active = tuple(mark for mark in original
                            if decisions.get(mark.record_id) != 'inactive'
                            and (mark.record_id in decisions or mark.record_id not in inactive))
             used = {mark.record_id for mark in active}
-            result = evaluate_day(employee_id, day, schedule, values, active, covered, now,
-                                  allow_span=boundaries is not None, manual=decisions)
-            requirements = () if covered else (('biometric_coverage',) if devices else ())
+            result = evaluate_day(
+                employee_id, day, schedule, values, active, coverage_flag, now,
+                allow_span=boundaries is not None, manual=decisions)
+            requirements = (
+                ('biometric_coverage',) if coverage_flag is False and devices else ())
             all_issues = tuple(dict.fromkeys((*result.pending_configuration, *issues, *requirements)))
             pending.update(dict.fromkeys(all_issues))
             result = result.model_copy(update={'pending_configuration': all_issues,

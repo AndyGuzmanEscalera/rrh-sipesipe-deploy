@@ -6,6 +6,10 @@ from app.core.errors import problem
 from app.biometric.api_client.client import BiometricApiClient
 from app.biometric.api_client.config import ApiConfig
 from app.biometric.api_client.errors import BiometricApiError
+from app.core.identifiers import (
+    is_valid_institutional_identifier,
+    normalize_institutional_identifier,
+)
 
 
 class BiometricService:
@@ -55,5 +59,39 @@ class BiometricService:
     def users(self):
         return self.client.get_users()
 
-    def photo(self, ci):
-        return self.client.get_photo(ci)
+    def photo(self, document_number):
+        """Recupera la fotografia; si el reloj guardo espacios, usa el user_id original."""
+        normalized = normalize_institutional_identifier(document_number)
+        if not is_valid_institutional_identifier(normalized):
+            raise problem(
+                'biometric_document_number_required',
+                'El documento es obligatorio para recuperar la fotografia.',
+                422,
+            )
+        try:
+            return self.client.get_photo(normalized)
+        except BiometricApiError as exc:
+            if exc.code not in {'biometric_photo_not_found', 'biometric_user_not_found'}:
+                raise
+            device_ids = self._device_user_ids_for_normalized(normalized)
+            if len(device_ids) > 1:
+                raise problem(
+                    'biometric_user_ambiguous',
+                    'Varios usuarios del dispositivo comparten el mismo identificador normalizado.',
+                    409,
+                )
+            if len(device_ids) == 1:
+                return self.client.get_photo(device_ids[0])
+            raise
+
+    def _device_user_ids_for_normalized(self, normalized: str) -> list[str]:
+        users = self.users()
+        matches = []
+        for user in users:
+            user_id = user.get('user_id') if isinstance(user, dict) else getattr(user, 'user_id', None)
+            if user_id is None:
+                continue
+            original = str(user_id)
+            if normalize_institutional_identifier(original) == normalized:
+                matches.append(original)
+        return sorted(set(matches))

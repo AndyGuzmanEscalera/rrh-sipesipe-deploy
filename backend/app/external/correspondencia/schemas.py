@@ -23,5 +23,6 @@ class Employee(BaseModel):
     unit_name: str | None = None
     position_id: uuid.UUID | None = None
     position_name: str | None = None
+    contract_type: str | None = None
     is_active: bool = True
     model_config = ConfigDict(extra='ignore')

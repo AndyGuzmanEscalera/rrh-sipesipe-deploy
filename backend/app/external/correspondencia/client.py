@@ -103,12 +103,18 @@ class CorrespondenciaClient:
             raise CorrespondenciaError('correspondencia_invalid_response') from None
 
     def find_employee_by_document(self, document):
+        from app.core.identifiers import normalize_institutional_identifier
+
+        needle = normalize_institutional_identifier(document)
         matches, page = [], 1
         while page <= 1000:
             rows, current, pages = self.list_employees(page=page, page_size=100, search=document, include_deleted=True)
             if current != page:
                 raise CorrespondenciaError('correspondencia_pagination_invalid')
-            matches.extend(row for row in rows if row.document_number == document)
+            matches.extend(
+                row for row in rows
+                if normalize_institutional_identifier(row.document_number) == needle
+            )
             if page >= pages:
                 if len(matches) > 1:
                     raise CorrespondenciaError('employee_document_ambiguous', 409)

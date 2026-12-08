@@ -17,6 +17,10 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.biometric.models import Device, EmployeeLink, Record
+from app.core.identifiers import (
+    is_valid_institutional_identifier,
+    normalize_institutional_identifier,
+)
 from app.external.correspondencia.errors import CorrespondenciaError
 
 
@@ -54,8 +58,9 @@ def _document_indexes(employees):
     """Separa CI únicas (vinculables) de CI ambiguas (varios funcionarios)."""
     candidates = defaultdict(list)
     for employee in employees:
-        if employee.document_number:
-            candidates[employee.document_number].append(employee.id)
+        document = normalize_institutional_identifier(employee.document_number)
+        if is_valid_institutional_identifier(document):
+            candidates[document].append(employee.id)
     unique = {doc: ids[0] for doc, ids in candidates.items() if len(ids) == 1}
     ambiguous = {doc for doc, ids in candidates.items() if len(ids) > 1}
     return unique, ambiguous
@@ -95,13 +100,17 @@ def link_employees_by_document(
             continue
         if db.get(EmployeeLink, (device, bio_id)) is not None:
             already += 1
-            if bio_id in by_document:
+            if normalize_institutional_identifier(bio_id) in by_document:
                 matches += 1
             continue
-        if bio_id in ambiguous_docs:
+        normalized_bio = normalize_institutional_identifier(bio_id)
+        if not is_valid_institutional_identifier(normalized_bio):
+            unmatched_ids.append(bio_id)
+            continue
+        if normalized_bio in ambiguous_docs:
             ambiguous_ids.append(bio_id)
             continue
-        funcionario_id = by_document.get(bio_id)
+        funcionario_id = by_document.get(normalized_bio)
         if funcionario_id is None or db.get(Device, device) is None:
             unmatched_ids.append(bio_id)
             continue

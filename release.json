@@ -1,8 +1,8 @@
 {
-  "release": "qa-9ed2b6ceb795",
-  "source_sha": "9ed2b6ceb795736c67f916c6e23e9d18b10ba1ad",
+  "release": "qa-084db0d9ec204",
+  "source_sha": "084db0d9ec204cc5ecac3a01e98dca2508be87f5",
   "source_branch": "develop",
-  "build_date": "2026-12-08T03:04:09.583464+00:00",
+  "build_date": "2026-12-08T03:18:30.000000+00:00",
   "status": "validated",
-  "notes": "Sync fotos resiliente por funcionario (9ed2b6c); reintentos transitorios; head 0011_photo_sync_active; pytest focal OK; unittest deploy 21 OK."
+  "notes": "RRHH 1.0.13: normalización CI, cobertura por jornada cerrada, foto con user_id original; head 0011_photo_sync_active sin migraciones; unittest deploy 21 OK; pytest focal identifiers/timing OK."
 }

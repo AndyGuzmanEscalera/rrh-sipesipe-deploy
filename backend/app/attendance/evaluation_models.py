@@ -301,6 +301,7 @@ class EmployeeHeader(FrozenModel):
     position_code: str | None = None
     contract_type_id: uuid.UUID | None = None
     contract_type_name: str | None = None
+    is_active: bool = True
 
 
 class ShiftHeader(FrozenModel):

@@ -1,5 +1,6 @@
 """Manual photo sync: delegated Correspondencia session, durable progress in biometric_syncs."""
 import logging
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -20,6 +21,15 @@ logger = logging.getLogger(__name__)
 
 PHOTO_SYNC_MARKER = '__photo_sync__'
 SESSION_EXPIRED = 'photo_sync_session_expired'
+PHOTO_RETRY_DELAY_SECONDS = 1.0
+PHOTO_RETRY_ATTEMPTS = 3
+TRANSIENT_BIOMETRIC_CODES = frozenset({
+    'biometric_device_unreachable',
+    'biometric_api_timeout',
+    'biometric_api_unreachable',
+    'biometric_api_error',
+})
+STOP_SYNC_BIOMETRIC_CODES = frozenset({'biometric_api_unauthorized'})
 
 
 def _photo_plan(job: Sync) -> dict:
@@ -107,6 +117,37 @@ def _employee_has_photo(client, employee_id: uuid.UUID) -> bool:
 
 def _session_expired(exc: Exception) -> bool:
     return isinstance(exc, CorrespondenciaError) and exc.status == 401
+
+
+def _fetch_biometric_photo(service, engine, ci: str):
+    last_error = None
+    for attempt in range(PHOTO_RETRY_ATTEMPTS):
+        try:
+            with service.device_lock(engine):
+                return service.photo(ci)
+        except BiometricApiError as exc:
+            last_error = exc
+            if exc.code not in TRANSIENT_BIOMETRIC_CODES or attempt >= PHOTO_RETRY_ATTEMPTS - 1:
+                raise
+            time.sleep(PHOTO_RETRY_DELAY_SECONDS)
+    if last_error is not None:
+        raise last_error
+    raise BiometricApiError('biometric_api_error', 'No se pudo leer la fotografia biometrica.')
+
+
+def _record_photo_outcome(db_factory, job_id, *, no_photo=False, error=False, message=None) -> None:
+    with db_factory() as db:
+        job = db.get(Sync, job_id)
+        plan = _photo_plan(job)
+        stats = plan['photo_sync']
+        if no_photo:
+            stats['no_biometric_photo'] += 1
+        elif error:
+            stats['errors'] += 1
+            if message:
+                job.error_message = message
+        _persist_plan(db, job, plan)
+        db.commit()
 
 
 def _summary_message(plan: dict) -> str:
@@ -216,8 +257,7 @@ def execute_photo_sync(job_id: uuid.UUID, bearer: str, *, factory=session_factor
                         db.commit()
                     continue
 
-                with service.device_lock(engine):
-                    image, mime_type = service.photo(ci)
+                image, mime_type = _fetch_biometric_photo(service, engine, ci)
 
                 client.replace_employee_photo(employee.id, image, mime_type)
                 with factory() as db:
@@ -237,24 +277,38 @@ def execute_photo_sync(job_id: uuid.UUID, bearer: str, *, factory=session_factor
                     _persist_plan(db, job, plan)
                     db.commit()
             except BiometricApiError as exc:
-                if exc.code in {
-                    'biometric_device_unreachable',
-                    'biometric_api_timeout',
-                    'biometric_api_unauthorized',
-                    'biometric_api_error',
-                }:
+                if exc.code in STOP_SYNC_BIOMETRIC_CODES:
                     raise
-                with factory() as db:
-                    job = db.get(Sync, job_id)
-                    plan = _photo_plan(job)
-                    stats = plan['photo_sync']
-                    if exc.code == 'biometric_api_not_found':
-                        stats['no_biometric_photo'] += 1
-                    else:
-                        stats['errors'] += 1
-                        job.error_message = 'Algunas fotografías no se pudieron sincronizar.'
-                    _persist_plan(db, job, plan)
-                    db.commit()
+                if exc.code in {'biometric_photo_not_found', 'biometric_api_not_found'}:
+                    logger.info(
+                        'Photo sync no biometric photo job=%s employee=%s code=%s',
+                        job_id, employee.id, exc.code,
+                    )
+                    _record_photo_outcome(factory, job_id, no_photo=True)
+                    continue
+                logger.warning(
+                    'Photo sync biometric read failed job=%s employee=%s code=%s',
+                    job_id, employee.id, exc.code,
+                )
+                _record_photo_outcome(
+                    factory,
+                    job_id,
+                    error=True,
+                    message='Algunas fotografías no se pudieron sincronizar.',
+                )
+                continue
+            except HTTPException as exc:
+                detail = exc.detail if isinstance(exc.detail, dict) else {}
+                if detail.get('code') == 'biometric_busy':
+                    logger.warning('Photo sync device busy job=%s employee=%s', job_id, employee.id)
+                    _record_photo_outcome(
+                        factory,
+                        job_id,
+                        error=True,
+                        message='Dispositivo ocupado; reintente la sincronización.',
+                    )
+                    continue
+                raise
             except Exception:
                 logger.warning('Photo sync employee failed job=%s employee=%s', job_id, employee.id, exc_info=True)
                 with factory() as db:

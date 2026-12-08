@@ -27,6 +27,12 @@ def error_for_status(status, detail=""):
         return BiometricApiError("biometric_api_unauthorized",
                                  "La API biométrica rechazó el token configurado.", detail)
     if status == 404:
+        if "biometric_photo_not_found" in detail:
+            return BiometricApiError(
+                "biometric_photo_not_found",
+                "El funcionario no tiene fotografia en el dispositivo biometrico.",
+                detail,
+            )
         return BiometricApiError("biometric_api_not_found",
                                  "El recurso solicitado no existe en la API biométrica.", detail)
     if status in (400, 422):

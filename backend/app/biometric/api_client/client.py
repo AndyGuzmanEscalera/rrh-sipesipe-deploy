@@ -228,6 +228,10 @@ def _detail(response):
         return ""
     if isinstance(payload, dict):
         detail = payload.get("detail")
+        if isinstance(detail, dict):
+            code = detail.get("code", "")
+            message = detail.get("message", "")
+            return f"{code}:{message}" if code else str(message)
         if isinstance(detail, str):
             return detail
     return ""

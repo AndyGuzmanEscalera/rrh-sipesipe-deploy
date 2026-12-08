@@ -1,8 +1,8 @@
 {
-  "release": "qa-dce35d311f62",
-  "source_sha": "dce35d311f62c93a05f237cb63e5a3585ab89660",
+  "release": "qa-9ed2b6ceb795",
+  "source_sha": "9ed2b6ceb795736c67f916c6e23e9d18b10ba1ad",
   "source_branch": "develop",
-  "build_date": "2026-12-07T23:05:06.441826+00:00",
+  "build_date": "2026-12-08T03:04:09.583464+00:00",
   "status": "validated",
-  "notes": "Sync fotografías JWT delegado (dce35d3): API BackgroundTasks, photo_stats, Alembic head 0011_photo_sync_active; unittest deploy OK; pytest test_photo_sync_delegated (unit) OK."
+  "notes": "Sync fotos resiliente por funcionario (9ed2b6c); reintentos transitorios; head 0011_photo_sync_active; pytest focal OK; unittest deploy 21 OK."
 }

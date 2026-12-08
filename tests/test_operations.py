@@ -57,6 +57,11 @@ class EnvironmentTests(unittest.TestCase):
                 path.write_text(json.dumps({**value,key:bad}))
                 with self.assertRaises(ops.Refusal): ops.manifest(directory)
 
+    def test_repository_release_json_matches_source_sha_prefix(self):
+        on_disk=json.loads((ROOT/'release.json').read_text(encoding='utf-8'))
+        self.assertEqual(on_disk['release'],'qa-'+on_disk['source_sha'][:12])
+        self.assertEqual(ops.manifest(ROOT)['release'],on_disk['release'])
+
     def test_failed_command_does_not_echo_credentials(self):
         c=object.__new__(ops.Context);c.env={};c.root=ROOT
         with patch.object(ops.subprocess,'run',return_value=SimpleNamespace(returncode=1,stderr=b'Authorization: PRIVATE',stdout=b'')):

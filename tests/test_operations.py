@@ -69,6 +69,11 @@ class EnvironmentTests(unittest.TestCase):
     def test_rollback_requires_compatibility_acknowledgement(self):
         with self.assertRaises(ops.Refusal): ops.rollback(None,SimpleNamespace(schema_compatible=False))
 
+    def test_schema_head_operations_and_worker_healthcheck_aligned(self):
+        self.assertEqual(ops.validate_schema_alignment(ROOT), ops.HEAD)
+        self.assertEqual(ops.alembic_head_from_runtime(ROOT), ops.HEAD)
+        self.assertEqual(ops.worker_healthcheck_revision(ROOT), ops.HEAD)
+
 
 class PromotionTests(unittest.TestCase):
     def setUp(self):

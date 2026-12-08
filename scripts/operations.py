@@ -19,6 +19,37 @@ MANIFEST_KEYS={'release','source_sha','source_branch','build_date','status','not
 HEAD='0011_photo_sync_active'
 
 
+def alembic_head_from_runtime(root=ROOT):
+    versions=Path(root)/'backend/alembic/versions'
+    require(versions.is_dir(),'Alembic versions directory missing')
+    revisions={}
+    for path in sorted(versions.glob('*.py')):
+        text=path.read_text(encoding='utf-8')
+        rev=re.search(r"^revision\s*=\s*['\"]([^'\"]+)['\"]",text,re.MULTILINE)
+        down=re.search(r"^down_revision\s*=\s*(?:['\"]([^'\"]+)['\"]|None)",text,re.MULTILINE)
+        require(rev,'Revision missing in '+path.name)
+        revisions[rev.group(1)]=down.group(1) if down and down.group(1) else None
+    downstream={value for value in revisions.values() if value}
+    heads=[name for name in revisions if name not in downstream]
+    require(len(heads)==1,'Alembic head must be unique; found: '+', '.join(heads))
+    return heads[0]
+
+
+def worker_healthcheck_revision(root=ROOT):
+    compose=(Path(root)/'docker-compose.yml').read_text(encoding='utf-8')
+    match=re.search(r'alembic_version"\)\)\.scalar\(\)=="([^"]+)"',compose)
+    require(match,'Worker Alembic healthcheck revision not found in docker-compose.yml')
+    return match.group(1)
+
+
+def validate_schema_alignment(root=ROOT):
+    runtime_head=alembic_head_from_runtime(root)
+    worker_head=worker_healthcheck_revision(root)
+    require(HEAD==runtime_head,'operations HEAD must match Alembic runtime head')
+    require(HEAD==worker_head,'operations HEAD must match worker healthcheck revision')
+    return HEAD
+
+
 class Refusal(RuntimeError): pass
 
 
@@ -132,6 +163,7 @@ def preflight(c):
         'backend/alembic/versions/0002_biometric_import_batches.py']:
         path=c.root/name
         require(path.is_file() and not path.is_symlink(),'Missing/linked runtime: '+name)
+    validate_schema_alignment(c.root)
     clean(c)
     owners=c.run(['docker','ps','--filter','publish='+str(c.port),'--format','{{.ID}}']).split()
     ours=c.dc('ps','-q','api').split()

@@ -1,8 +1,8 @@
 {
-  "release": "qa-e989f37248c5",
-  "source_sha": "e989f37248c5176bd816e9812f12892f62bce515",
+  "release": "qa-4381c1da8316",
+  "source_sha": "4381c1da83160a9ad75c6d1266f3a10fa166f2b0",
   "source_branch": "develop",
-  "build_date": "2026-12-10T11:17:30.000000+00:00",
-  "status": "validated",
-  "notes": "RRHH 1.0.15: asignacion inmediata de turnos; PUT devuelve assignment persistido; sin migraciones; unittest deploy OK."
+  "build_date": "2026-12-10T11:40:20.818241+00:00",
+  "status": "prepared",
+  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; QA overlay applied if present; local validation required; no server deployment."
 }

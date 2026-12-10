@@ -13,9 +13,21 @@ from app.attendance.evaluation_timing import evaluation_day_closed
 from app.core.identifiers import normalize_institutional_identifier, is_valid_institutional_identifier
 from app.attendance.exit_authorizations import active_lists_by_date
 from app.attendance.exit_authorization_eval import apply_exit_authorizations
+from app.attendance.mark_justification_eval import apply_mark_justifications
+from app.attendance.mark_justifications import active_for_employee
+from app.shifts.employee_directory import active_shift_snapshot
 from app.attendance.evaluation_models import EvaluationPeriod,IndividualReport,ShiftHeader,GenerationResult,EmployeeEvaluationSummary,DayStatus
 from app.attendance import special_schedules
 from app.shifts.repository import ShiftRepository, effective_parameters, resolve_evaluation_shift_id
+
+
+def _schedule_shift_uuid(schedule):
+    if schedule is None:
+        return None
+    try:
+        return uuid.UUID(str(schedule.shift_id))
+    except ValueError:
+        return None
 
 
 class AttendanceService:
@@ -104,9 +116,16 @@ class AttendanceService:
             day=period.start_date
             period_dates=[period.start_date+timedelta(days=i)
                           for i in range((period.end_exclusive-period.start_date).days)]
-            self.specials=special_schedules.active_by_date(self.db,period_dates)
             schedules, configured_shifts = self.shifts.evaluation_report_schedules(
                 employee_id, period_dates)
+            shift_ids_by_date = {
+                day: _schedule_shift_uuid(schedules[day][0]) for day in period_dates}
+            self.specials = special_schedules.active_by_date(
+                self.db, period_dates, shift_ids_by_date=shift_ids_by_date)
+            mark_shift_snapshot = active_shift_snapshot(self.db)
+            mark_justifications = active_for_employee(
+                self.db, employee_id, period.start_date,
+                period.end_exclusive - timedelta(days=1), mark_shift_snapshot)
             # La cobertura se resuelve una vez por periodo con los dispositivos
             # del CI: un dia sin marcaciones no es un problema de configuracion.
             devices,complete=self.repository.report_coverage(
@@ -151,6 +170,7 @@ class AttendanceService:
                     'original_records':tuple(all_by_day.get(day,())),
                     'excluded_record_ids':tuple(excluded_by_day.get(day,()))})
                 result=apply_exit_authorizations(result,auths.get(day))
+                result=apply_mark_justifications(result,mark_justifications.get(day))
                 pending.extend(all_issues)
                 days.append(result)
                 day+=timedelta(days=1)
@@ -181,9 +201,14 @@ class AttendanceService:
             raise problem('invalid_report_range', 'Seleccione fechas entre los años 1901 y 9998.', 422)
         surrounding = ([start - timedelta(days=1), *dates, period.end_exclusive]
                          if effective_shift is not None else dates)
-        self.specials = special_schedules.active_by_date(self.db, surrounding)
         schedules, configured_shifts = self.shifts.evaluation_report_schedules(
             employee_id, dates, shift_id=effective_shift, surrounding=surrounding)
+        shift_ids_by_date = {day: _schedule_shift_uuid(schedules[day][0]) for day in surrounding}
+        self.specials = special_schedules.active_by_date(
+            self.db, surrounding, shift_ids_by_date=shift_ids_by_date)
+        mark_shift_snapshot = active_shift_snapshot(self.db)
+        mark_justifications = active_for_employee(
+            self.db, employee_id, start, end, mark_shift_snapshot)
         if effective_shift is not None:
             for day, special in self.specials.items():
                 schedules[day] = special_schedules.build_day_schedule(special, day), ()
@@ -279,7 +304,9 @@ class AttendanceService:
                 'original_records': tuple(original),
                 'manual_decisions': decisions,
                 'excluded_record_ids': tuple(mark.record_id for mark in original if mark.record_id not in used)})
-            days.append(apply_exit_authorizations(result, auths.get(day)))
+            days.append(apply_mark_justifications(
+                apply_exit_authorizations(result, auths.get(day)),
+                mark_justifications.get(day)))
         working = [day.schedule for day in days if day.schedule and day.schedule.events]
         single_shift = bool(working) and all(len(schedule.events) == 2 for schedule in working)
         return IndividualReport(ready=not pending, single_shift=single_shift, employee=header, period=period, period_confirmed=True,

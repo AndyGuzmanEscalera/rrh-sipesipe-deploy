@@ -3,7 +3,7 @@ import uuid
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.attendance.exit_auth_reasons import (
     EXIT_AUTH_DETAIL_REQUIRED, EXIT_AUTH_REASONS, MODALITY_DAYS, MODALITY_HOURS, reason_label,
@@ -245,6 +245,112 @@ def void_exit_authorization_by_id(db, employee_id: uuid.UUID, authorization_id: 
     db.commit()
     db.refresh(row)
     return _row_output(row)
+
+
+def _employee_directory(client, *, search=None, contract_type=None, is_active=None):
+    """Collect employee rows from Correspondencia (paginated)."""
+    matched = []
+    page = 1
+    total_pages = 1
+    params = {'page_size': 200}
+    if search:
+        params['search'] = search.strip()
+    if contract_type:
+        params['contract_type'] = contract_type
+    if is_active is not None:
+        params['is_active'] = is_active
+    while page <= total_pages:
+        rows, current, pages = client.list_employees(page=page, **params)
+        total_pages = max(pages, total_pages)
+        if current != page:
+            break
+        matched.extend(rows)
+        page += 1
+    return matched
+
+
+def list_exit_authorizations_admin(
+        db, client, *, page=1, page_size=50, search=None, date_from=None, date_to=None,
+        reason_code=None, contract_type=None, is_active=None, include_voided=False):
+    if page < 1 or page_size < 1 or page_size > 200:
+        raise problem('invalid_pagination', 'Página o tamaño inválido.', 422)
+    employee_filter = None
+    if search or contract_type:
+        employees = _employee_directory(
+            client, search=search, contract_type=contract_type, is_active=is_active if is_active is not None else True)
+        employee_filter = {row.id for row in employees}
+        if not employee_filter:
+            return {'page': page, 'page_size': page_size, 'total': 0, 'total_pages': 1, 'items': []}
+
+    query = select(ExitAuthorization).order_by(
+        ExitAuthorization.authorized_from.desc(), ExitAuthorization.created_at.desc())
+    if not include_voided:
+        query = query.where(ExitAuthorization.is_active.is_(True))
+    elif is_active is not None:
+        query = query.where(ExitAuthorization.is_active.is_(is_active))
+    if reason_code:
+        query = query.where(ExitAuthorization.reason_code == reason_code)
+    if date_from is not None:
+        query = query.where(
+            ExitAuthorization.authorized_to >= datetime.combine(date_from, time.min))
+    if date_to is not None:
+        query = query.where(
+            ExitAuthorization.authorized_from < datetime.combine(date_to + timedelta(days=1), time.min))
+    if employee_filter is not None:
+        query = query.where(ExitAuthorization.employee_id_external.in_(employee_filter))
+
+    total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows = list(db.scalars(query.offset((page - 1) * page_size).limit(page_size)))
+    cache = {}
+    items = []
+    for row in rows:
+        payload = _row_output(row)
+        employee_id = row.employee_id_external
+        if employee_id not in cache:
+            try:
+                employee = client.get_employee(employee_id)
+                cache[employee_id] = employee
+            except Exception:
+                cache[employee_id] = None
+        employee = cache[employee_id]
+        if employee is not None:
+            payload['employee_name'] = f'{employee.first_name} {employee.last_name}'.strip()
+            payload['employee_ci'] = employee.document_number
+            payload['contract_type'] = employee.contract_type
+        else:
+            payload['employee_name'] = None
+            payload['employee_ci'] = None
+            payload['contract_type'] = None
+        items.append(payload)
+    total_pages = max(1, (total + page_size - 1) // page_size) if total else 1
+    return {'page': page, 'page_size': page_size, 'total': total, 'total_pages': total_pages, 'items': items}
+
+
+def void_exit_authorization_admin(db, authorization_id: uuid.UUID, actor_id: uuid.UUID):
+    row = db.scalar(select(ExitAuthorization).where(
+        ExitAuthorization.id == authorization_id, ExitAuthorization.is_active.is_(True)))
+    if row is None:
+        raise problem('exit_authorization_not_found', 'No se encontró la papeleta activa.', 404)
+    row.is_active = False
+    row.voided_by_user_id_external = actor_id
+    row.voided_at = datetime.now(timezone.utc)
+    row.updated_by_user_id_external = actor_id
+    db.commit()
+    db.refresh(row)
+    return _row_output(row)
+
+
+def save_exit_authorization_admin(db, client, employee_id: uuid.UUID, attendance_date: date,
+                                  authorized_from: datetime, authorized_to: datetime,
+                                  reason_code: str, modality: str, detail: str | None,
+                                  sheet_number: str | None, actor_id: uuid.UUID,
+                                  authorization_id: uuid.UUID | None = None):
+    client.get_employee(employee_id)
+    return save_exit_authorization(
+        db, employee_id, attendance_date, authorized_from, authorized_to,
+        reason_code, modality, detail, sheet_number, actor_id,
+        authorization_id=authorization_id,
+    )
 
 
 def format_observation(row: ExitAuthorization) -> str:

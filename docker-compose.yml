@@ -44,6 +44,9 @@ services:
   api:
     <<: *runtime
     command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, '8000', --no-proxy-headers, --no-access-log]
+    environment:
+      EXPORT_STORAGE_DIR: /data/exports
+    volumes: [rrhh_export_data:/data/exports]
     ports: ['127.0.0.1:${RRHH_API_PORT:-8300}:8000']
     healthcheck:
       test: [CMD, python, -B, -c, 'import json,urllib.request; d=json.load(urllib.request.urlopen("http://127.0.0.1:8000/health",timeout=4)); assert d.get("status")=="ok"']
@@ -55,11 +58,23 @@ services:
     <<: *runtime
     command: [python, -B, -m, app.biometric.worker]
     healthcheck:
-      test: [CMD, python, -B, -c, 'from app.db.session import get_engine; from sqlalchemy import text; c=get_engine().connect(); assert c.execute(text("select version_num from alembic_version")).scalar()=="0011_photo_sync_active"; c.close()']
+      test: [CMD, python, -B, -c, 'from app.db.session import get_engine; from sqlalchemy import text; c=get_engine().connect(); assert c.execute(text("select version_num from alembic_version")).scalar()=="0012_rrhh_delivery_2_5"; c.close()']
       interval: 10s
       timeout: 5s
       start_period: 10s
       retries: 10
+  export-worker:
+    <<: *runtime
+    command: [python, -B, -m, app.exports.worker]
+    environment:
+      EXPORT_STORAGE_DIR: /data/exports
+    volumes: [rrhh_export_data:/data/exports]
+    healthcheck:
+      test: [CMD, python, -B, -c, 'from app.db.session import get_engine; from sqlalchemy import text; c=get_engine().connect(); assert c.execute(text("select version_num from alembic_version")).scalar()=="0012_rrhh_delivery_2_5"; c.close()']
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 8
 networks:
   edge:
     driver: bridge
@@ -70,3 +85,4 @@ networks:
     name: correspondencia-deploy_edge
 volumes:
   rrhh_postgres_data:
+  rrhh_export_data:

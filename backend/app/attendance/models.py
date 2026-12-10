@@ -71,7 +71,6 @@ class SpecialSchedule(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
                                                  onupdate=func.now())
     __table_args__ = (
-        Index('uq_special_schedule_active_date', 'date', unique=True, postgresql_where=text('is_active')),
         CheckConstraint("shift_type IN ('single','split')"),
         CheckConstraint('exit_time > entry_time'),
         CheckConstraint("(shift_type = 'single' AND second_entry_time IS NULL AND second_exit_time IS NULL) OR "
@@ -82,6 +81,13 @@ class SpecialSchedule(Base):
             'entry_tolerance', 'exit_tolerance', 'second_entry_tolerance',
             'second_exit_tolerance')),
     )
+
+
+class SpecialScheduleShift(Base):
+    __tablename__ = 'attendance_special_schedule_shifts'
+    schedule_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey('attendance_special_schedules.id', ondelete='CASCADE'), primary_key=True)
+    shift_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
 
 
 class SpecialScheduleAudit(Base):
@@ -156,6 +162,79 @@ class ExitAuthorization(Base):
     voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         CheckConstraint('authorized_to > authorized_from', name='ck_exit_auth_range'),
+    )
+
+
+class MarkJustification(Base):
+    __tablename__ = 'attendance_mark_justifications'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    starts_at: Mapped[datetime] = mapped_column(DateTime())
+    ends_at: Mapped[datetime] = mapped_column(DateTime())
+    reason: Mapped[str] = mapped_column(String(500))
+    scope_type: Mapped[str] = mapped_column(String(20))
+    scope_shift_ids: Mapped[list] = mapped_column(JSONB, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_by_user_id_external: Mapped[uuid.UUID | None]
+    updated_by_user_id_external: Mapped[uuid.UUID | None]
+    voided_by_user_id_external: Mapped[uuid.UUID | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(),
+                                                 onupdate=func.now())
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        CheckConstraint('ends_at > starts_at', name='ck_mark_justification_range'),
+        CheckConstraint(
+            "scope_type IN ('all_active','shifts','employees')",
+            name='ck_mark_justification_scope'),
+        Index('ix_mark_justifications_active_interval', 'is_active', 'starts_at', 'ends_at'),
+    )
+
+
+class MarkJustificationEmployee(Base):
+    __tablename__ = 'attendance_mark_justification_employees'
+    justification_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey('attendance_mark_justifications.id', ondelete='CASCADE'), primary_key=True)
+    employee_id_external: Mapped[uuid.UUID] = mapped_column(primary_key=True, index=True)
+
+
+class MarkJustificationAudit(Base):
+    __tablename__ = 'attendance_mark_justification_audits'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    justification_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    action: Mapped[str] = mapped_column(String(30))
+    actor_user_id_external: Mapped[uuid.UUID | None]
+    detail: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BulkExportJob(Base):
+    __tablename__ = 'attendance_bulk_export_jobs'
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    status: Mapped[str] = mapped_column(String(30), default='pending', index=True)
+    date_from: Mapped[date] = mapped_column(Date)
+    date_to: Mapped[date] = mapped_column(Date)
+    contract_filters: Mapped[list] = mapped_column(JSONB, default=list)
+    employee_plan: Mapped[list] = mapped_column(JSONB, default=list)
+    total_employees: Mapped[int] = mapped_column(Integer, default=0)
+    processed_count: Mapped[int] = mapped_column(Integer, default=0)
+    generated_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    incidents: Mapped[list] = mapped_column(JSONB, default=list)
+    zip_path: Mapped[str | None] = mapped_column(String(500))
+    error_message: Mapped[str | None] = mapped_column(String(500))
+    created_by_user_id_external: Mapped[uuid.UUID | None] = mapped_column(index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (
+        Index(
+            'uq_bulk_export_active_user',
+            'created_by_user_id_external',
+            unique=True,
+            postgresql_where=text("status IN ('pending','processing')"),
+        ),
     )
 
 

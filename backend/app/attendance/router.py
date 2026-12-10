@@ -113,32 +113,32 @@ class SpecialScheduleState(BaseModel):
 def list_special_schedules(date_from:date|None=None,date_to:date|None=None,active:bool|None=None,
                            db=Depends(get_db),actor=Depends(require_permission('rrhh.read'))):
     rows=special_schedules.list_schedules(db,date_from,date_to,active)
-    return [special_schedules.schedule_output(row) for row in rows]
+    return [special_schedules.schedule_output(row, shift_ids) for row, shift_ids in rows]
 
 
 @router.get('/special-schedules/{schedule_id}')
 def get_special_schedule(schedule_id:uuid.UUID,db=Depends(get_db),actor=Depends(require_permission('rrhh.read'))):
-    return special_schedules.schedule_output(special_schedules.get_schedule(db,schedule_id))
+    return special_schedules.schedule_output_for(db,special_schedules.get_schedule(db,schedule_id))
 
 
 @router.post('/special-schedules',status_code=201)
 def create_special_schedule(payload:SpecialScheduleInput,db=Depends(get_db),actor=Depends(require_permission('rrhh.manage'))):
     row=special_schedules.create_schedule(db,payload,actor.id)
-    return special_schedules.schedule_output(row)
+    return special_schedules.schedule_output_for(db,row)
 
 
 @router.put('/special-schedules/{schedule_id}')
 def update_special_schedule(schedule_id:uuid.UUID,payload:SpecialScheduleInput,db=Depends(get_db),
                             actor=Depends(require_permission('rrhh.manage'))):
     row=special_schedules.update_schedule(db,schedule_id,payload,actor.id)
-    return special_schedules.schedule_output(row)
+    return special_schedules.schedule_output_for(db,row)
 
 
 @router.post('/special-schedules/{schedule_id}/state')
 def change_special_schedule_state(schedule_id:uuid.UUID,payload:SpecialScheduleState,db=Depends(get_db),
                                    actor=Depends(require_permission('rrhh.manage'))):
     row=special_schedules.set_active(db,schedule_id,payload.is_active,actor.id)
-    return special_schedules.schedule_output(row)
+    return special_schedules.schedule_output_for(db,row)
 
 
 @router.get('/special-schedules/{schedule_id}/history')

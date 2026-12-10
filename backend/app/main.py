@@ -14,8 +14,12 @@ from app.biometric.router import router as biometric
 from app.attendance.router import router as attendance
 from app.shifts.router import router as shifts
 from app.reports.router import router as reports
+from app.attendance.exit_slips_router import router as exit_slips
+from app.attendance.mark_justifications_router import router as mark_justifications
+from app.exports.router import router as exports
 from app.external.correspondencia.router import router as masters
 from app.external.correspondencia.session_router import router as session_router
+from app.db.session import get_db
 
 configure_logging()
 logger=logging.getLogger(__name__)
@@ -25,17 +29,19 @@ logger=logging.getLogger(__name__)
 async def lifespan(_app: FastAPI):
     try:
         from app.biometric.photo_sync import recover_orphan_photo_jobs
+        from app.exports.worker import recover_interrupted_jobs
 
         recover_orphan_photo_jobs()
+        recover_interrupted_jobs()
     except Exception:
-        logger.warning('Photo sync orphan recovery skipped; database unavailable.', exc_info=True)
+        logger.warning('Startup recovery skipped; database unavailable.', exc_info=True)
     yield
 
 
 app=FastAPI(title='RRHH Sipe Sipe API',version='0.1.0',lifespan=lifespan)
 app.add_middleware(SafeErrorMiddleware)
 configure_cors(app,get_settings())
-for router in (biometric,attendance,shifts,reports,masters):
+for router in (biometric,attendance,shifts,reports,exit_slips,mark_justifications,exports,masters):
     app.include_router(router,dependencies=[Depends(get_actor)])
 app.include_router(session_router)
 
@@ -56,6 +62,18 @@ async def invalid_request(request,exc):
 @app.get('/health')
 def health():
     return {'status':'ok','service':'rrhh-sipe-sipe-api'}
+
+
+@app.get('/health/export-worker')
+def health_export_worker(db=Depends(get_db)):
+    from sqlalchemy import func, select
+    from app.attendance.models import BulkExportJob
+
+    pending = db.scalar(select(func.count()).select_from(BulkExportJob).where(
+        BulkExportJob.status == 'pending')) or 0
+    processing = db.scalar(select(func.count()).select_from(BulkExportJob).where(
+        BulkExportJob.status == 'processing')) or 0
+    return {'status': 'ok', 'pending': pending, 'processing': processing}
 
 
 @app.exception_handler(CorrespondenciaError)

@@ -67,9 +67,14 @@ def report_interval(service, employee_id, start_date, end_date):
     dates = [start_date + timedelta(days=index) for index in range((end_date - start_date).days + 1)]
     schedules, configured_shifts = service.shifts.evaluation_report_schedules(
         employee_id, dates)
-    specials = special_schedules.active_by_date(service.db, dates)
     first, _ = schedules[start_date]
     last, _ = schedules[end_date]
+    from app.attendance.service import _schedule_shift_uuid
+    specials = special_schedules.active_by_date(
+        service.db, dates, shift_ids_by_date={
+            start_date: _schedule_shift_uuid(first),
+            end_date: _schedule_shift_uuid(last),
+        })
     first_special = specials.get(start_date)
     if first_special is not None:
         first = special_schedules.build_day_schedule(first_special, start_date)

@@ -7,10 +7,10 @@ in the day detail and it never counts as a penalty.
 import uuid
 from datetime import date, datetime, time, timezone
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from app.core.errors import problem
-from app.attendance.models import SpecialSchedule, SpecialScheduleAudit
+from app.attendance.models import SpecialSchedule, SpecialScheduleAudit, SpecialScheduleShift
 from app.attendance.evaluation_models import (DaySchedule, EvaluationParameters,
                                               EventKind, SpecialScheduleInfo)
 from app.shifts.repository import effective_parameters, workday_event
@@ -33,6 +33,7 @@ class SpecialScheduleInput(BaseModel):
     exit_tolerance: int = Field(default=0, strict=True, ge=0, le=0)
     second_entry_tolerance: int = Field(default=0, strict=True, ge=0, le=1440)
     second_exit_tolerance: int = Field(default=0, strict=True, ge=0, le=0)
+    shift_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
     is_active: bool = True
 
 
@@ -66,6 +67,46 @@ def _validate(payload):
         raise problem('invalid_special_schedule', 'La segunda salida debe ser posterior al segundo ingreso.', 422)
 
 
+def _shift_map(db, schedule_ids):
+    if not schedule_ids:
+        return {}
+    rows = db.scalars(select(SpecialScheduleShift).where(
+        SpecialScheduleShift.schedule_id.in_(tuple(schedule_ids))))
+    grouped: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for row in rows:
+        grouped.setdefault(row.schedule_id, []).append(row.shift_id)
+    return grouped
+
+
+def _save_shifts(db, schedule_id, shift_ids: list[uuid.UUID]):
+    db.execute(delete(SpecialScheduleShift).where(SpecialScheduleShift.schedule_id == schedule_id))
+    for shift_id in shift_ids:
+        db.add(SpecialScheduleShift(schedule_id=schedule_id, shift_id=shift_id))
+
+
+def _scopes_overlap(left: set[uuid.UUID], right: set[uuid.UUID]) -> bool:
+    if not left and not right:
+        return True
+    if not left or not right:
+        return False
+    return bool(left & right)
+
+
+def _conflicting_active(db, payload, exclude_id=None):
+    rows = list(db.scalars(select(SpecialSchedule).where(
+        SpecialSchedule.date == payload.date,
+        SpecialSchedule.is_active.is_(True),
+    )))
+    shift_map = _shift_map(db, [row.id for row in rows])
+    incoming = set(payload.shift_ids)
+    for row in rows:
+        if exclude_id is not None and row.id == exclude_id:
+            continue
+        if _scopes_overlap(incoming, set(shift_map.get(row.id, []))):
+            return row
+    return None
+
+
 def list_schedules(db, date_from=None, date_to=None, active=None):
     query = select(SpecialSchedule).order_by(SpecialSchedule.date.desc(), SpecialSchedule.created_at.desc())
     if date_from is not None:
@@ -74,16 +115,45 @@ def list_schedules(db, date_from=None, date_to=None, active=None):
         query = query.where(SpecialSchedule.date <= date_to)
     if active is not None:
         query = query.where(SpecialSchedule.is_active.is_(active))
-    return list(db.scalars(query))
+    rows = list(db.scalars(query))
+    shift_map = _shift_map(db, [row.id for row in rows])
+    return [(row, shift_map.get(row.id, [])) for row in rows]
 
 
-def active_by_date(db, dates):
-    """Return {date: SpecialSchedule} for the active schedules of the given dates."""
+def _resolve_for_shift(candidates: list[tuple[SpecialSchedule, list[uuid.UUID]]],
+                       shift_id: uuid.UUID | None):
+    general = None
+    specific = None
+    for row, shift_ids in candidates:
+        if shift_ids:
+            if shift_id is not None and shift_id in shift_ids:
+                specific = row
+        else:
+            general = row
+    return specific or general
+
+
+def active_by_date(db, dates, shift_id: uuid.UUID | None = None,
+                   shift_ids_by_date: dict[date, uuid.UUID | None] | None = None):
+    """Return {date: SpecialSchedule} con prioridad específica sobre general."""
     if not dates:
         return {}
-    rows = db.scalars(select(SpecialSchedule).where(
-        SpecialSchedule.is_active.is_(True), SpecialSchedule.date.in_(list(dates))))
-    return {row.date: row for row in rows}
+    rows = list(db.scalars(select(SpecialSchedule).where(
+        SpecialSchedule.is_active.is_(True), SpecialSchedule.date.in_(list(dates)))))
+    shift_map = _shift_map(db, [row.id for row in rows])
+    by_date: dict[date, list[tuple[SpecialSchedule, list[uuid.UUID]]]] = {}
+    for row in rows:
+        by_date.setdefault(row.date, []).append((row, shift_map.get(row.id, [])))
+    resolved = {}
+    for day in dates:
+        candidates = by_date.get(day, [])
+        if not candidates:
+            continue
+        effective = (shift_ids_by_date or {}).get(day, shift_id)
+        chosen = _resolve_for_shift(candidates, effective)
+        if chosen is not None:
+            resolved[day] = chosen
+    return resolved
 
 
 def get_schedule(db, schedule_id):
@@ -95,17 +165,21 @@ def get_schedule(db, schedule_id):
 
 def create_schedule(db, payload, actor_id):
     _validate(payload)
-    data = payload.model_dump(exclude={'exit_tolerance', 'second_exit_tolerance'})
+    if payload.is_active and _conflicting_active(db, payload) is not None:
+        raise problem('special_schedule_already_active',
+                      'Ya existe una jornada institucional activa para ese alcance.', 409)
+    data = payload.model_dump(exclude={'exit_tolerance', 'second_exit_tolerance', 'shift_ids'})
     row = SpecialSchedule(**data, created_by_user_id_external=actor_id,
                            updated_by_user_id_external=actor_id)
     db.add(row)
     try:
         db.flush()
+        _save_shifts(db, row.id, payload.shift_ids)
     except IntegrityError:
         db.rollback()
         raise problem('special_schedule_already_active',
-                      'Ya existe una jornada institucional activa para esa fecha.', 409)
-    _audit(db, row.id, 'created', actor_id, _snapshot(row))
+                      'Ya existe una jornada institucional activa para ese alcance.', 409)
+    _audit(db, row.id, 'created', actor_id, _snapshot(row, payload.shift_ids))
     db.commit()
     return row
 
@@ -113,19 +187,24 @@ def create_schedule(db, payload, actor_id):
 def update_schedule(db, schedule_id, payload, actor_id):
     row = get_schedule(db, schedule_id)
     _validate(payload)
-    before = _snapshot(row)
-    data = payload.model_dump(exclude={'exit_tolerance', 'second_exit_tolerance'})
+    before_shift_ids = _shift_map(db, [row.id]).get(row.id, [])
+    before = _snapshot(row, before_shift_ids)
+    if payload.is_active and _conflicting_active(db, payload, exclude_id=row.id) is not None:
+        raise problem('special_schedule_already_active',
+                      'Ya existe una jornada institucional activa para ese alcance.', 409)
+    data = payload.model_dump(exclude={'exit_tolerance', 'second_exit_tolerance', 'shift_ids'})
     for key, value in data.items():
         setattr(row, key, value)
     row.updated_by_user_id_external = actor_id
     row.updated_at = datetime.now(timezone.utc)
     try:
         db.flush()
+        _save_shifts(db, row.id, payload.shift_ids)
     except IntegrityError:
         db.rollback()
         raise problem('special_schedule_already_active',
-                      'Ya existe una jornada institucional activa para esa fecha.', 409)
-    after = _snapshot(row)
+                      'Ya existe una jornada institucional activa para ese alcance.', 409)
+    after = _snapshot(row, payload.shift_ids)
     changes = {key: {'before': before.get(key), 'after': after.get(key)}
                for key in after if before.get(key) != after.get(key)}
     _audit(db, row.id, 'updated', actor_id, changes)
@@ -137,6 +216,19 @@ def set_active(db, schedule_id, active, actor_id):
     row = get_schedule(db, schedule_id)
     if row.is_active == active:
         return row
+    shift_ids = _shift_map(db, [row.id]).get(row.id, [])
+    if active:
+        probe = SpecialScheduleInput(
+            date=row.date, reason=row.reason, shift_type=row.shift_type,
+            entry_time=row.entry_time, exit_time=row.exit_time,
+            second_entry_time=row.second_entry_time, second_exit_time=row.second_exit_time,
+            entry_tolerance=row.entry_tolerance or 0, exit_tolerance=0,
+            second_entry_tolerance=row.second_entry_tolerance or 0,
+            second_exit_tolerance=0, shift_ids=shift_ids, is_active=True,
+        )
+        if _conflicting_active(db, probe, exclude_id=row.id) is not None:
+            raise problem('special_schedule_already_active',
+                          'Ya existe una jornada institucional activa para ese alcance.', 409)
     row.is_active = active
     row.updated_by_user_id_external = actor_id
     row.updated_at = datetime.now(timezone.utc)
@@ -145,8 +237,8 @@ def set_active(db, schedule_id, active, actor_id):
     except IntegrityError:
         db.rollback()
         raise problem('special_schedule_already_active',
-                      'Ya existe una jornada institucional activa para esa fecha.', 409)
-    _audit(db, row.id, 'activated' if active else 'deactivated', actor_id, _snapshot(row))
+                      'Ya existe una jornada institucional activa para ese alcance.', 409)
+    _audit(db, row.id, 'activated' if active else 'deactivated', actor_id, _snapshot(row, shift_ids))
     db.commit()
     return row
 
@@ -164,8 +256,9 @@ def delete_schedule(db, schedule_id, actor_id):
     db.commit()
 
 
-def _snapshot(row):
+def _snapshot(row, shift_ids=()):
     return {'date': row.date.isoformat(), 'reason': row.reason, 'shift_type': row.shift_type,
+            'shift_ids': [str(value) for value in shift_ids],
             'entry_time': row.entry_time.strftime('%H:%M'), 'exit_time': row.exit_time.strftime('%H:%M'),
             'second_entry_time': row.second_entry_time.strftime('%H:%M') if row.second_entry_time else None,
             'second_exit_time': row.second_exit_time.strftime('%H:%M') if row.second_exit_time else None,
@@ -206,9 +299,16 @@ def build_day_schedule(row, day):
     return DaySchedule(day=day, shift_id=f'special-{row.id}', name=name, events=events)
 
 
-def schedule_output(row):
+def schedule_output_for(db, row):
+    shift_ids = _shift_map(db, [row.id]).get(row.id, [])
+    return schedule_output(row, shift_ids)
+
+
+def schedule_output(row, shift_ids=()):
     return {'id': str(row.id), 'date': row.date.isoformat(), 'reason': row.reason,
-            'shift_type': row.shift_type, 'entry_time': row.entry_time.strftime('%H:%M'),
+            'shift_type': row.shift_type,
+            'shift_ids': [str(value) for value in shift_ids],
+            'entry_time': row.entry_time.strftime('%H:%M'),
             'exit_time': row.exit_time.strftime('%H:%M'),
             'second_entry_time': row.second_entry_time.strftime('%H:%M') if row.second_entry_time else None,
             'second_exit_time': row.second_exit_time.strftime('%H:%M') if row.second_exit_time else None,

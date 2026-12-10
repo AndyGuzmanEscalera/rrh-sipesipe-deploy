@@ -16,7 +16,7 @@ from urllib.request import urlopen
 ROOT=Path(__file__).resolve().parents[1]
 PROJECT='rrhh-api-deploy'
 MANIFEST_KEYS={'release','source_sha','source_branch','build_date','status','notes'}
-HEAD='0011_photo_sync_active'
+HEAD='0012_rrhh_delivery_2_5'
 
 
 def alembic_head_from_runtime(root=ROOT):

@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = False
     scheduler_interval_seconds: int = Field(default=1800, ge=60)
     worker_poll_seconds: float = Field(default=5, ge=1)
+    export_storage_dir: str = 'data/exports'
+    export_retention_hours: int = Field(default=48, ge=1, le=168)
 
     @model_validator(mode='after')
     def secure_cookie(self):

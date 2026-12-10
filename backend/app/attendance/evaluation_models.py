@@ -163,6 +163,7 @@ class EventAssessment(FrozenModel):
     # With nonzero tolerance the exit policy is explicitly pending confirmation.
     early_exit_seconds: int | None = None
     exit_tolerance_policy_pending: bool = False
+    biometric_justified: bool = False
 
 
 class IntermediateInterval(FrozenModel):
@@ -171,6 +172,15 @@ class IntermediateInterval(FrozenModel):
     duration_seconds: int
     record_ids: tuple[str, str]
     requires_review: bool = True
+
+
+class MarkJustificationSnapshot(FrozenModel):
+    id: uuid.UUID
+    starts_at: datetime
+    ends_at: datetime
+    reason: str
+    observation: str
+    justified_missing_events: tuple[str, ...] = ()
 
 
 class ExitAuthorizationSnapshot(FrozenModel):
@@ -242,6 +252,8 @@ class DailyEvaluation(FrozenModel):
     exit_authorization: ExitAuthorizationSnapshot | None = None
     exit_authorizations: tuple[ExitAuthorizationSnapshot, ...] = ()
     justification_observation: str | None = None
+    mark_justifications: tuple[MarkJustificationSnapshot, ...] = ()
+    mark_justification_observation: str | None = None
 
 
 class CalendarDay(FrozenModel):

@@ -1,7 +1,12 @@
 name: rrhh-api-deploy
+x-app-environment: &app_environment
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?Define POSTGRES_USER}:${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?Define POSTGRES_DB}
+  PYTHONDONTWRITEBYTECODE: '1'
 x-runtime: &runtime
   build:
     context: ./backend
+    args:
+      SOURCE_SHA: ${SOURCE_SHA:-unprepared}
   image: rrhh-sipe-sipe-api:${RELEASE_VERSION:-local}
   restart: unless-stopped
   init: true
@@ -11,8 +16,7 @@ x-runtime: &runtime
     - path: ${RUNTIME_ENV_FILE:-.env}
       format: raw
   environment:
-    DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:?Define POSTGRES_USER}:${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?Define POSTGRES_DB}
-    PYTHONDONTWRITEBYTECODE: '1'
+    <<: *app_environment
   labels:
     org.opencontainers.image.source: https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api
     org.opencontainers.image.revision: ${SOURCE_SHA:-unprepared}
@@ -45,6 +49,7 @@ services:
     <<: *runtime
     command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, '8000', --no-proxy-headers, --no-access-log]
     environment:
+      <<: *app_environment
       EXPORT_STORAGE_DIR: /data/exports
     volumes: [rrhh_export_data:/data/exports]
     ports: ['127.0.0.1:${RRHH_API_PORT:-8300}:8000']
@@ -67,6 +72,7 @@ services:
     <<: *runtime
     command: [python, -B, -m, app.exports.worker]
     environment:
+      <<: *app_environment
       EXPORT_STORAGE_DIR: /data/exports
     volumes: [rrhh_export_data:/data/exports]
     healthcheck:

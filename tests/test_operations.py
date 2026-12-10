@@ -94,6 +94,22 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(ops.APP_WRITERS,('api','worker','export-worker'))
         self.assertEqual(ops.HEALTH_SERVICES,('api','worker','export-worker','postgres'))
 
+    def test_api_and_export_worker_compose_keep_database_url(self):
+        compose=(ROOT/'docker-compose.yml').read_text(encoding='utf-8')
+        api=compose.split('  api:',1)[1].split('  worker:',1)[0]
+        export_worker=compose.split('  export-worker:',1)[1].split('\nnetworks:',1)[0]
+        self.assertIn('<<: *app_environment',api)
+        self.assertIn('EXPORT_STORAGE_DIR',api)
+        self.assertIn('<<: *app_environment',export_worker)
+        self.assertIn('EXPORT_STORAGE_DIR',export_worker)
+        self.assertIn('SOURCE_SHA',compose)
+
+    def test_sanitize_command_output_redacts_secrets(self):
+        raw='failed postgresql+psycopg://user:secret@postgres:5432/db\nTraceback...'
+        clean=ops.sanitize_command_output(raw)
+        self.assertNotIn('secret',clean)
+        self.assertIn('[redacted]',clean)
+
 
 class PromotionTests(unittest.TestCase):
     def setUp(self):

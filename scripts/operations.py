@@ -60,6 +60,16 @@ def validate_schema_alignment(root=ROOT):
 class Refusal(RuntimeError): pass
 
 
+def sanitize_command_output(text):
+    if not text:
+        return ''
+    text=text.replace('\r','')
+    text=re.sub(r'postgresql\+psycopg2?://\S+','postgresql://[redacted]',text,flags=re.I)
+    text=re.sub(r'(PASSWORD|TOKEN|SECRET|AUTHORIZATION)(=|:)\s*\S+',r'\1\2[redacted]',text,flags=re.I)
+    lines=[line for line in text.splitlines() if line.strip()]
+    return '\n'.join(lines[-30:])
+
+
 def require(ok,message):
     if not ok: raise Refusal(message)
 
@@ -152,7 +162,12 @@ class Context:
             p=subprocess.run(args,cwd=self.root,env=self.env,stdout=subprocess.PIPE if output is None else output,
                 stderr=subprocess.PIPE,timeout=timeout)
         except (OSError,subprocess.TimeoutExpired): raise Refusal(label+' unavailable or timed out; inspect state privately') from None
-        require(p.returncode==0,label+' failed; command output withheld to protect credentials')
+        if p.returncode!=0:
+            detail=sanitize_command_output((p.stderr or b'').decode('utf-8',errors='replace')
+                or (p.stdout or b'').decode('utf-8',errors='replace'))
+            if detail:
+                raise Refusal(label+' failed:\n'+detail)
+            raise Refusal(label+' failed; command output withheld to protect credentials')
         return p.stdout.decode('utf-8') if output is None else ''
 
     def dc(self,*args,**kwargs): return self.run([*self.base,*args],**kwargs)
@@ -213,6 +228,22 @@ def health(c):
     print('Health: API200, api/worker/export-worker/postgres healthy, schema '+HEAD)
 
 
+def build_runtime(c,*,label='Runtime build'):
+    c.dc('build','--build-arg',f'SOURCE_SHA={c.m["source_sha"]}',timeout=3600,label=label)
+
+
+def verify_migration_runtime(c):
+    heads=c.dc('run','--rm','--no-deps','api','python','-m','alembic','heads',label='Runtime Alembic heads').strip()
+    last=heads.splitlines()[-1].strip() if heads else ''
+    require(HEAD in last,f'Runtime image Alembic head is {last or "(empty)"}; expected {HEAD}. '
+        f'Use git pull, export RELEASE_VERSION={c.m["release"]!r} and rebuild via operations migrate.')
+    c.dc('run','--rm','--no-deps','api','python','-B','-c',
+        'import os; from app.core.config import get_settings; '
+        'url=os.environ.get("DATABASE_URL") or get_settings().database_url.get_secret_value(); '
+        'assert url, "DATABASE_URL missing in migration container"',
+        label='Migration DATABASE_URL check')
+
+
 def backup(c):
     directory=c.root/'.local/backups';directory.mkdir(parents=True,exist_ok=True)
     name=directory/(datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')+'.dump')
@@ -227,7 +258,7 @@ def backup(c):
 def migrate(c,args):
     require(args.confirm_migrations,'Migrations require --confirm-migrations')
     preflight(c)
-    c.dc('build',timeout=3600,label='Runtime build')
+    build_runtime(c)
     c.dc('up','-d','--wait','postgres')
     count=c.dc('exec','-T','postgres','psql','-U',c.v['POSTGRES_USER'],'-d',c.v['POSTGRES_DB'],
         '-Atc',"select count(*) from information_schema.tables where table_schema='public'").strip()
@@ -235,6 +266,7 @@ def migrate(c,args):
     # Freeze writers before the backup and schema changes; stay stopped on failure.
     c.dc('stop',*APP_WRITERS)
     if not args.initial_empty_db: backup(c)
+    verify_migration_runtime(c)
     c.dc('run','--rm','--no-deps','api','python','-m','alembic','upgrade','head',label='Explicit Alembic upgrade')
     require(schema(c)==HEAD,'Migration head mismatch')
     print('Migration complete; application remains stopped. Run deploy explicitly.')
@@ -243,7 +275,7 @@ def migrate(c,args):
 def deploy(c):
     require(c.m['status']=='validated','Release requires local validation')
     preflight(c,allow_validated_manifest=True)
-    c.dc('build',timeout=3600,label='Runtime build')
+    build_runtime(c)
     c.dc('up','-d','--wait','postgres')
     require(schema(c)==HEAD,'Run the explicit migration command before deploy')
     c.dc('up','-d','--no-deps','--wait','--wait-timeout','240',*APP_WRITERS)
@@ -259,7 +291,7 @@ def validate_release(c,args):
     except (OSError,subprocess.CalledProcessError,subprocess.TimeoutExpired):
         raise Refusal('Operational test suite failed or is unavailable') from None
     preflight(c)
-    c.dc('build',timeout=3600,label='Runtime build (validation)')
+    build_runtime(c,label='Runtime build (validation)')
     c.dc('up','-d','--wait','postgres')
     require(schema(c)==HEAD,'Database is not at '+HEAD+'; run migrate --confirm-migrations first')
     c.dc('up','-d','--no-deps','--wait','--wait-timeout','240',*APP_WRITERS)

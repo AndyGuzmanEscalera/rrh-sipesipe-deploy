@@ -14,6 +14,46 @@ release.json, backend/{Dockerfile,.dockerignore,requirements.txt,app/,alembic/,
 alembic.ini}, scripts/{prepare_deploy.py,operations.py,preflight.sh,deploy.sh,
 validate_release.sh,healthcheck.sh,rollback.sh}, docs/OPERACION.md y tests operativos propios.
 
+## P0 — Migración bloqueada (`DATABASE_URL` / imagen antigua)
+
+Causa raíz confirmada en deploy: al redefinir `environment` en `api` y
+`export-worker`, YAML anulaba el bloque heredado de `x-runtime` y el contenedor
+`api` (usado por `alembic upgrade`) quedaba **sin `DATABASE_URL`**. Los comandos
+manuales `docker compose run ...` sin `RELEASE_VERSION`/`SOURCE_SHA` del manifiesto
+muestran además la imagen `rrhh-sipe-sipe-api:local` con head Alembic antiguo
+(p. ej. `0006_shift_management`); no usar esos resultados como referencia del
+flujo `operations.py`.
+
+Diagnóstico seguro en Debian (sin exponer secretos):
+
+```bash
+cd /ruta/rrh-sipesipe-deploy
+git fetch origin main && git merge --ff-only origin/main
+export RELEASE_VERSION=$(python3 -c 'import json; print(json.load(open("release.json"))["release"])')
+export SOURCE_SHA=$(python3 -c 'import json; print(json.load(open("release.json"))["source_sha"])')
+python3 -B scripts/operations.py preflight
+docker compose --project-name rrhh-api-deploy --env-file .env -f docker-compose.yml config 2>/dev/null | grep -A3 'api:' | head
+# Tras el fix, la sección api debe incluir DATABASE_URL y EXPORT_STORAGE_DIR.
+```
+
+Recuperación si la base sigue en `0011_photo_sync_active` (sin `stamp` ni edición
+manual). El respaldo `.local/backups/` del intento fallido permanece válido.
+
+```bash
+python3 -B scripts/operations.py migrate --confirm-migrations
+bash scripts/validate_release.sh
+bash scripts/deploy.sh
+bash scripts/healthcheck.sh
+```
+
+Si la migración no puede completarse y `alembic_version` sigue en `0011`, rollback
+de aplicación hacia un release **validated** anterior compatible con `0011`
+(revisar `git log release.json` en deploy), solo tras revisión explícita:
+
+```bash
+python3 -B scripts/operations.py rollback --schema-compatible --ref <SHA_DEPLOY_VALIDADO_0011>
+```
+
 ## Release RRHH 1.0.20 — Dashboard (`qa-d088a7db507c`)
 
 SOURCE SHA: `d088a7db507c45709ebbbd749da210691219abee`. Head Alembic esperado:

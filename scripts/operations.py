@@ -68,6 +68,11 @@ def manifest(root=ROOT):
     return data
 
 
+def write_manifest(root,data):
+    require(set(data)==MANIFEST_KEYS,'Invalid release.json keys')
+    (Path(root)/'release.json').write_text(json.dumps(data,indent=2)+'\n',encoding='utf-8')
+
+
 def dotenv(path):
     path=Path(path)
     require(path.is_file() and not path.is_symlink(),'Private regular env file required')
@@ -186,13 +191,13 @@ def health(c):
             data=json.load(response)
             require(response.status==200 and data.get('status')=='ok','API health failed')
     except OSError: raise Refusal('API health unavailable') from None
-    for service in ('api','worker','postgres'):
+    for service in ('api','worker','export-worker','postgres'):
         cid=c.dc('ps','-q',service).strip()
         require(cid,'Service missing: '+service)
         state=json.loads(c.run(['docker','inspect','--format','{{json .State}}',cid]))
         require(state['Running'] and state.get('Health',{}).get('Status')=='healthy','Service not healthy: '+service)
     require(schema(c)==HEAD,'Unexpected database migration')
-    print('Health: API200, API/worker/PostgreSQL healthy, schema '+HEAD)
+    print('Health: API200, api/worker/export-worker/postgres healthy, schema '+HEAD)
 
 
 def backup(c):
@@ -215,7 +220,7 @@ def migrate(c,args):
         '-Atc',"select count(*) from information_schema.tables where table_schema='public'").strip()
     if args.initial_empty_db: require(count=='0','--initial-empty-db requires an empty dedicated database')
     # Freeze writers before the backup and schema changes; stay stopped on failure.
-    c.dc('stop','api','worker')
+    c.dc('stop','api','worker','export-worker')
     if not args.initial_empty_db: backup(c)
     c.dc('run','--rm','--no-deps','api','python','-m','alembic','upgrade','head',label='Explicit Alembic upgrade')
     require(schema(c)==HEAD,'Migration head mismatch')
@@ -228,8 +233,31 @@ def deploy(c):
     c.dc('build',timeout=3600,label='Runtime build')
     c.dc('up','-d','--wait','postgres')
     require(schema(c)==HEAD,'Run the explicit migration command before deploy')
-    c.dc('up','-d','--no-deps','--wait','--wait-timeout','180','api','worker')
+    c.dc('up','-d','--no-deps','--wait','--wait-timeout','240','api','worker','export-worker')
     health(c)
+
+
+def validate_release(c,args):
+    require(args.confirm_local_validation,'Local validation requires --confirm-local-validation')
+    require(c.m['status']=='prepared','Release must be prepared before local validation')
+    try:
+        subprocess.run([sys.executable,'-m','pytest','tests/test_operations.py','-q'],cwd=c.root,check=True,
+            stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120)
+    except (OSError,subprocess.CalledProcessError,subprocess.TimeoutExpired):
+        raise Refusal('Operational test suite failed or is unavailable') from None
+    preflight(c)
+    c.dc('build',timeout=3600,label='Runtime build (validation)')
+    c.dc('up','-d','--wait','postgres')
+    require(schema(c)==HEAD,'Database is not at '+HEAD+'; run migrate --confirm-migrations first')
+    c.dc('up','-d','--no-deps','--wait','--wait-timeout','240','api','worker','export-worker')
+    health(c)
+    stamp=datetime.now(timezone.utc).isoformat()
+    notes=(c.m['notes'].split('; local validation required')[0].rstrip()
+        +'; validated locally '+stamp+' on host '+socket.gethostname()
+        +'; pytest tests/test_operations.py OK; Alembic '+HEAD
+        +'; health api/worker/export-worker/postgres; no external API calls.')
+    write_manifest(c.root,{**c.m,'status':'validated','notes':notes})
+    print('Release '+c.m['release']+' validated locally; manifest updated to status=validated')
 
 
 def rollback(c,args):
@@ -264,14 +292,16 @@ def operation_lock(c):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command',choices=['preflight','migrate','deploy','healthcheck','rollback','backup','status','version'])
+    parser.add_argument('command',choices=['preflight','migrate','deploy','healthcheck','rollback','backup','status','version','validate'])
     parser.add_argument('--confirm-migrations',action='store_true')
+    parser.add_argument('--confirm-local-validation',action='store_true')
     parser.add_argument('--initial-empty-db',action='store_true')
     parser.add_argument('--schema-compatible',action='store_true')
     parser.add_argument('--ref')
     args=parser.parse_args();os.umask(0o077);c=Context()
     if args.command=='preflight': preflight(c)
     elif args.command=='healthcheck': health(c)
+    elif args.command=='validate': validate_release(c,args)
     elif args.command=='version': print(json.dumps(c.m,indent=2))
     elif args.command=='status': print(c.dc('ps'))
     else:

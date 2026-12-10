@@ -71,6 +71,10 @@ class EnvironmentTests(unittest.TestCase):
     def test_migration_requires_explicit_confirmation(self):
         with self.assertRaises(ops.Refusal): ops.migrate(None,SimpleNamespace(confirm_migrations=False))
 
+    def test_local_validation_requires_explicit_confirmation(self):
+        with self.assertRaises(ops.Refusal):
+            ops.validate_release(None,SimpleNamespace(confirm_local_validation=False))
+
     def test_rollback_requires_compatibility_acknowledgement(self):
         with self.assertRaises(ops.Refusal): ops.rollback(None,SimpleNamespace(schema_compatible=False))
 

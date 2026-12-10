@@ -12,7 +12,39 @@ No se eliminó ni reutilizó ese repositorio.
 Estructura: .env.example, .gitignore, .gitattributes, docker-compose.yml,
 release.json, backend/{Dockerfile,.dockerignore,requirements.txt,app/,alembic/,
 alembic.ini}, scripts/{prepare_deploy.py,operations.py,preflight.sh,deploy.sh,
-healthcheck.sh,rollback.sh}, docs/OPERACION.md y tests operativos propios.
+validate_release.sh,healthcheck.sh,rollback.sh}, docs/OPERACION.md y tests operativos propios.
+
+## Release RRHH 1.0.20 — Dashboard (`qa-d088a7db507c`)
+
+SOURCE SHA: `d088a7db507c45709ebbbd749da210691219abee`. Head Alembic esperado:
+`0012_rrhh_delivery_2_5` (si el servidor está en `0011_photo_sync_active`, migrar
+antes de validar). El commit DEPLOY `58e8207` publicó el runtime con
+`status=prepared`; `deploy` se detiene con *Release requires local validation* hasta
+ejecutar la validación local oficial (sin alterar protecciones ni marcar
+`validated` sin pruebas reales).
+
+Orden en Debian (`.env` ya configurado, checkout actualizado en `main`):
+
+```bash
+git switch main
+git fetch origin main
+git merge --ff-only origin/main
+bash scripts/preflight.sh
+# Si alembic_version < 0012_rrhh_delivery_2_5 (p. ej. 0011):
+python3 -B scripts/operations.py migrate --confirm-migrations
+# Validación local obligatoria antes de deploy (actualiza release.json en el checkout):
+bash scripts/validate_release.sh
+python3 -B scripts/operations.py version    # debe mostrar "status": "validated"
+bash scripts/deploy.sh
+bash scripts/healthcheck.sh
+python3 -B scripts/operations.py status
+```
+
+`validate` ejecuta `pytest tests/test_operations.py`, build, comprueba esquema en
+head, levanta `api`, `worker`, `export-worker` y `postgres` healthy. No llama a
+APIs externas. Tras validar en Debian, el `release.json` local queda `validated` solo
+en ese checkout (no es obligatorio commit desde servidor); para promociones
+futuras conviene `validate` en PC y push del manifiesto `validated`.
 
 ## Actualización de Turnos
 
@@ -107,11 +139,13 @@ Detiene API/worker y los deja detenidos si algo falla; deploy vuelve a levantarl
 solo después del chequeo de head. Migración aprobada inicial: 0001_rrhh.
 No se ejecuta upgrade como efecto secundario de build/up/deploy.
 
-Deploy exige release validated y árbol limpio; build, PostgreSQL healthy, esquema
-correcto, up API/worker y healthcheck. No altera bases ajenas ni inicia túneles.
-Health confirma /health200, estados healthy de los tres servicios y Alembic head.
-La sonda worker comprueba proceso/DB/esquema; consumo de trabajos se valida además
-con un fixture local. No prueba por sí sola acceso a servicios externos.
+Deploy exige release `validated` (véase `validate` / `validate_release.sh`) y árbol
+limpio; build, PostgreSQL healthy, esquema correcto, up `api`/`worker`/`export-worker`
+y healthcheck. No altera bases ajenas ni inicia túneles.
+Health confirma `/health` 200, estados healthy de `api`, `worker`, `export-worker` y
+`postgres`, y Alembic head. Las sondas de worker y export-worker comprueban proceso,
+DB y revisión `0012_rrhh_delivery_2_5`. No prueba por sí sola acceso a servicios
+externos.
 
 ## Rollback
 

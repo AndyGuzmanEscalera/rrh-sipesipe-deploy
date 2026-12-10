@@ -53,8 +53,20 @@ La excepción QA es un overlay explícito de DEPLOY en
 y reaplica ese patch en staging temporal antes de reemplazar runtime; si una
 versión futura de SOURCE es incompatible, la promoción se detiene. source_sha
 identifica el runtime base; el commit DEPLOY y el patch identifican la diferencia QA.
-Regenera manifest con status=prepared; después de validar runtime se cambia a
-validated y se registra evidencia en OPERACION.md antes de commit/push DEPLOY.
+Regenera manifest con `status=prepared`. Antes de `deploy` en servidor (o antes de
+commit/push ideal en PC), ejecutar validación local explícita:
+
+```powershell
+python -m pytest tests/test_operations.py -q
+python scripts/operations.py validate --confirm-local-validation
+```
+
+Eso exige checkout limpio, Alembic ya en el head operativo (`migrate` previo en
+actualizaciones con datos), build Compose, servicios `api`/`worker`/`export-worker`/
+`postgres` healthy y actualiza `release.json` a `status=validated` con evidencia en
+`notes`. Registrar el release en OPERACION.md. En Debian no editar `release.json` a
+mano; usar `bash scripts/validate_release.sh`.
+
 Los tests/ de este repo prueban solo promoción y herramientas operativas.
 
 ## Servicios y puerto

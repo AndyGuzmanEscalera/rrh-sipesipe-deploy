@@ -39,6 +39,21 @@ bash scripts/deploy.sh
 bash scripts/healthcheck.sh
 ```
 
+### Manifiesto `validated` local y `deploy`
+
+`validate_release.sh` actualiza **solo** `release.json` a `status=validated`.
+`deploy` admite ese único cambio en el checkout (porcelain ` M release.json` sin
+`strip()`). **No** hacer commit de `release.json` desde SERVITHOR salvo política
+explícita; el manifiesto validado puede permanecer solo en el servidor.
+
+Tras validar en un release ya desplegado (p. ej. corrección de procedimiento sin
+cambiar runtime), basta:
+
+```bash
+bash scripts/validate_release.sh
+bash scripts/deploy.sh
+```
+
 ## P0 — Migración bloqueada (`DATABASE_URL` / imagen antigua)
 
 Causa raíz confirmada en deploy: al redefinir `environment` en `api` y

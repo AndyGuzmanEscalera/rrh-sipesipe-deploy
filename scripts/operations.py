@@ -176,13 +176,26 @@ class Context:
     def port(self): return int(self.v.get('RRHH_API_PORT','8300'))
 
 
+def parse_git_porcelain(text):
+    changes=[]
+    for line in text.splitlines():
+        if len(line) < 4 or line[2] != ' ':
+            continue
+        changes.append((line[:2], line[3:]))
+    return changes
+
+
 def clean(c,*,allow_validated_manifest=False):
-    status=c.run(['git','status','--porcelain']).strip()
-    if not status:
+    changes=parse_git_porcelain(c.run(['git','status','--porcelain']))
+    if not changes:
         return
-    if allow_validated_manifest and status==' M release.json':
-        require(manifest(c.root)['status']=='validated','release.json modified without validated manifest')
-        return
+    if allow_validated_manifest and len(changes)==1:
+        markers,path=changes[0]
+        if path=='release.json' and 'M' in markers:
+            data=manifest(c.root)
+            require(data['status']=='validated','release.json modified without validated manifest')
+            require(data['release']=='qa-'+data['source_sha'][:12],'Release identity mismatch after validation')
+            return
     require(False,'Deploy checkout must be clean')
 
 

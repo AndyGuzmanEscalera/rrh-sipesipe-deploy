@@ -110,6 +110,24 @@ class EnvironmentTests(unittest.TestCase):
         self.assertNotIn('secret',clean)
         self.assertIn('[redacted]',clean)
 
+    def test_parse_git_porcelain_preserves_status_markers(self):
+        changes=ops.parse_git_porcelain(' M release.json')
+        self.assertEqual(changes,[(' M','release.json')])
+
+    def test_clean_allows_only_validated_release_json_change(self):
+        c=object.__new__(ops.Context);c.root=ROOT
+        validated=json.loads((ROOT/'release.json').read_text(encoding='utf-8'))
+        validated['status']='validated'
+        with patch.object(c,'run',return_value=' M release.json\n'), \
+             patch.object(ops,'manifest',return_value=validated):
+            ops.clean(c,allow_validated_manifest=True)
+
+    def test_clean_rejects_stripped_porcelain_comparison_regression(self):
+        c=object.__new__(ops.Context);c.root=ROOT
+        with patch.object(c,'run',return_value=' M release.json\n'):
+            with self.assertRaises(ops.Refusal):
+                ops.clean(c,allow_validated_manifest=False)
+
 
 class PromotionTests(unittest.TestCase):
     def setUp(self):

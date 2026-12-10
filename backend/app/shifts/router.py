@@ -115,8 +115,8 @@ def assignments_in_period(date_from:date,date_to:date,db=Depends(get_db),
 def replace_assignment(employee_id:uuid.UUID,payload:management.ChangeAssignment,db=Depends(get_db),
                        actor=Depends(require_permission('rrhh.manage')),client=Depends(make_client)):
     client.get_employee(employee_id)
-    management.change_assignment(db, employee_id, payload, actor.id)
-    return {'saved': True}
+    assignment = management.change_assignment(db, employee_id, payload, actor.id)
+    return {'saved': True, 'assignment': assignment}
 
 @router.post('/employee-shift-assignments',status_code=201)
 def assign(payload:AssignmentInput,db=Depends(get_db),actor=Depends(require_permission('rrhh.manage')),

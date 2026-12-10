@@ -62,6 +62,16 @@ def overlaps(start, end):
     return Assignment.valid_from <= end, or_(Assignment.valid_to.is_(None), Assignment.valid_to >= start)
 
 
+def active_on(row, day: date):
+    return row.valid_from <= day and (row.valid_to is None or day <= row.valid_to)
+
+
+def persisted_assignment(db, employee_id: UUID):
+    from app.shifts.employee_directory import active_shift_snapshot
+
+    return active_shift_snapshot(db).get(str(employee_id))
+
+
 def shift_catalog(db, query=None, active=None, shift_id=None):
     statement = select(Shift).order_by(func.lower(Shift.name), Shift.id)
     if query:
@@ -175,41 +185,92 @@ def set_shift_active(db, shift_id, active, actor_id):
 def change_assignment(db, employee_id, payload, actor_id):
     lock_shift_writes(db)
     today = local_today()
-    existing = list(db.scalars(select(Assignment).where(
-        Assignment.funcionario_id_external == employee_id, *overlaps(today, date.max))))
-    current = next((row for row in existing if row.valid_from <= today), None)
-    effective = payload.effective_from or (today + timedelta(days=1) if existing else today)
-    if effective < today or (effective == today and current is not None):
-        raise problem('historical_assignment_locked', 'Cambie el turno vigente a partir de mañana.', 409)
+    if payload.effective_from is not None and payload.effective_from < today:
+        raise problem('historical_assignment_locked', 'La vigencia no puede ser anterior a hoy.', 409)
+    effective = payload.effective_from or today
     if payload.shift_id:
         shift = get_shift(db, payload.shift_id)
         if not shift.is_active or shift.valid_from > effective or (shift.valid_to and shift.valid_to < effective):
             raise problem('invalid_shift', 'El turno no está activo o vigente para esa fecha.', 422)
     else:
         shift = None
-    if (shift is not None and len(existing) == 1 and current is not None
-            and current.shift_id == shift.id and current.valid_to == shift.valid_to):
-        return
-    matching = next((row for row in existing if row.valid_from == effective), None)
-    if (shift is not None and matching is not None and matching.shift_id == shift.id
-            and matching.valid_to == shift.valid_to and all(row.valid_from <= effective for row in existing)):
-        return
-    affected = [row for row in existing if row.valid_to is None or row.valid_to >= effective]
-    if not affected and shift is None:
-        return
-    previous = [dict(id=str(row.id), shift_id=str(row.shift_id),
-                     valid_from=row.valid_from.isoformat(),
-                     valid_to=row.valid_to.isoformat() if row.valid_to else None) for row in affected]
-    # Past effective dates remain queryable. Replaced future plans remain in the audit.
-    for row in affected:
-        if row.valid_from >= effective:
-            db.delete(row)
+
+    future = list(db.scalars(select(Assignment).where(
+        Assignment.funcionario_id_external == employee_id,
+        Assignment.valid_from > effective,
+    )))
+    for row in future:
+        db.delete(row)
+    db.flush()
+
+    overlapping = list(db.scalars(select(Assignment).where(
+        Assignment.funcionario_id_external == employee_id,
+        *overlaps(effective, date.max),
+    )))
+
+    active_today = [row for row in overlapping if active_on(row, today)]
+    if shift is not None and len(active_today) == 1:
+        row = active_today[0]
+        if row.shift_id == shift.id and active_on(row, today):
+            return persisted_assignment(db, employee_id)
+
+    if shift is None and not overlapping:
+        return persisted_assignment(db, employee_id)
+
+    previous = [
+        dict(
+            id=str(row.id),
+            shift_id=str(row.shift_id),
+            valid_from=row.valid_from.isoformat(),
+            valid_to=row.valid_to.isoformat() if row.valid_to else None,
+        )
+        for row in overlapping
+    ]
+
+    if shift is None:
+        for row in overlapping:
+            if row.valid_from >= effective:
+                db.delete(row)
+            elif row.valid_to is None or row.valid_to >= effective:
+                row.valid_to = effective - timedelta(days=1)
+    else:
+        same_start = next((row for row in overlapping if row.valid_from == effective), None)
+        if same_start is not None:
+            same_start.shift_id = shift.id
+            same_start.valid_to = shift.valid_to
+            same_start.assigned_by_user_id_external = actor_id
+            for row in overlapping:
+                if row.id == same_start.id:
+                    continue
+                if row.valid_from > effective:
+                    db.delete(row)
+                elif row.valid_to is None or row.valid_to >= effective:
+                    if row.valid_from < effective:
+                        row.valid_to = effective - timedelta(days=1)
+                    else:
+                        db.delete(row)
         else:
-            row.valid_to = effective - timedelta(days=1)
-    if shift is not None:
-        db.add(Assignment(funcionario_id_external=employee_id, shift_id=shift.id,
-                          valid_from=effective, valid_to=shift.valid_to, assigned_by_user_id_external=actor_id))
-    db.add(AssignmentAudit(funcionario_id_external=employee_id, actor_user_id_external=actor_id,
-                           detail=dict(previous=previous, effective_from=effective.isoformat(),
-                                       shift_id=str(shift.id) if shift else None)))
+            for row in list(overlapping):
+                if row.valid_from >= effective:
+                    db.delete(row)
+                elif row.valid_to is None or row.valid_to >= effective:
+                    row.valid_to = effective - timedelta(days=1)
+            db.add(Assignment(
+                funcionario_id_external=employee_id,
+                shift_id=shift.id,
+                valid_from=effective,
+                valid_to=shift.valid_to,
+                assigned_by_user_id_external=actor_id,
+            ))
+
+    db.add(AssignmentAudit(
+        funcionario_id_external=employee_id,
+        actor_user_id_external=actor_id,
+        detail=dict(
+            previous=previous,
+            effective_from=effective.isoformat(),
+            shift_id=str(shift.id) if shift else None,
+        ),
+    ))
     db.commit()
+    return persisted_assignment(db, employee_id)

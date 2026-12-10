@@ -1,8 +1,8 @@
 {
-  "release": "qa-084db0d9ec20",
-  "source_sha": "084db0d9ec204cc5ecac3a01e98dca2508be87f5",
+  "release": "qa-e989f37248c5",
+  "source_sha": "e989f37248c5176bd816e9812f12892f62bce515",
   "source_branch": "develop",
-  "build_date": "2026-12-08T03:18:30.000000+00:00",
+  "build_date": "2026-12-10T11:17:30.000000+00:00",
   "status": "validated",
-  "notes": "RRHH 1.0.13: normalización CI, cobertura por jornada cerrada, foto con user_id original; head 0011_photo_sync_active sin migraciones; unittest deploy 21 OK; pytest focal identifiers/timing OK."
+  "notes": "RRHH 1.0.15: asignacion inmediata de turnos; PUT devuelve assignment persistido; sin migraciones; unittest deploy OK."
 }

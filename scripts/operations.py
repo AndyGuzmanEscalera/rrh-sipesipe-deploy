@@ -17,6 +17,8 @@ ROOT=Path(__file__).resolve().parents[1]
 PROJECT='rrhh-api-deploy'
 MANIFEST_KEYS={'release','source_sha','source_branch','build_date','status','notes'}
 HEAD='0012_rrhh_delivery_2_5'
+APP_WRITERS=('api','worker','export-worker')
+HEALTH_SERVICES=('api','worker','export-worker','postgres')
 
 
 def alembic_head_from_runtime(root=ROOT):
@@ -35,18 +37,23 @@ def alembic_head_from_runtime(root=ROOT):
     return heads[0]
 
 
-def worker_healthcheck_revision(root=ROOT):
+def worker_healthcheck_revisions(root=ROOT):
     compose=(Path(root)/'docker-compose.yml').read_text(encoding='utf-8')
-    match=re.search(r'alembic_version"\)\)\.scalar\(\)=="([^"]+)"',compose)
-    require(match,'Worker Alembic healthcheck revision not found in docker-compose.yml')
-    return match.group(1)
+    revisions=re.findall(r'alembic_version"\)\)\.scalar\(\)=="([^"]+)"',compose)
+    require(revisions,'Worker Alembic healthcheck revision not found in docker-compose.yml')
+    require(len(revisions)>=2,'Expected Alembic healthchecks for worker and export-worker')
+    return revisions
+
+
+def worker_healthcheck_revision(root=ROOT):
+    return worker_healthcheck_revisions(root)[0]
 
 
 def validate_schema_alignment(root=ROOT):
     runtime_head=alembic_head_from_runtime(root)
-    worker_head=worker_healthcheck_revision(root)
+    for worker_head in worker_healthcheck_revisions(root):
+        require(HEAD==worker_head,'operations HEAD must match worker healthcheck revision')
     require(HEAD==runtime_head,'operations HEAD must match Alembic runtime head')
-    require(HEAD==worker_head,'operations HEAD must match worker healthcheck revision')
     return HEAD
 
 
@@ -154,11 +161,17 @@ class Context:
     def port(self): return int(self.v.get('RRHH_API_PORT','8300'))
 
 
-def clean(c):
-    require(not c.run(['git','status','--porcelain']).strip(),'Deploy checkout must be clean')
+def clean(c,*,allow_validated_manifest=False):
+    status=c.run(['git','status','--porcelain']).strip()
+    if not status:
+        return
+    if allow_validated_manifest and status==' M release.json':
+        require(manifest(c.root)['status']=='validated','release.json modified without validated manifest')
+        return
+    require(False,'Deploy checkout must be clean')
 
 
-def preflight(c):
+def preflight(c,*,allow_validated_manifest=False):
     require(c.run(['docker','info','--format','{{.OSType}}']).strip()=='linux','Docker Linux required')
     c.run(['docker','compose','version'])
     c.dc('config','--quiet',label='Compose config (requires Compose >=2.30)')
@@ -169,7 +182,7 @@ def preflight(c):
         path=c.root/name
         require(path.is_file() and not path.is_symlink(),'Missing/linked runtime: '+name)
     validate_schema_alignment(c.root)
-    clean(c)
+    clean(c,allow_validated_manifest=allow_validated_manifest)
     owners=c.run(['docker','ps','--filter','publish='+str(c.port),'--format','{{.ID}}']).split()
     ours=c.dc('ps','-q','api').split()
     require(all(any(a.startswith(o) for a in ours) for o in owners),'Port owned by another container')
@@ -191,7 +204,7 @@ def health(c):
             data=json.load(response)
             require(response.status==200 and data.get('status')=='ok','API health failed')
     except OSError: raise Refusal('API health unavailable') from None
-    for service in ('api','worker','export-worker','postgres'):
+    for service in HEALTH_SERVICES:
         cid=c.dc('ps','-q',service).strip()
         require(cid,'Service missing: '+service)
         state=json.loads(c.run(['docker','inspect','--format','{{json .State}}',cid]))
@@ -220,7 +233,7 @@ def migrate(c,args):
         '-Atc',"select count(*) from information_schema.tables where table_schema='public'").strip()
     if args.initial_empty_db: require(count=='0','--initial-empty-db requires an empty dedicated database')
     # Freeze writers before the backup and schema changes; stay stopped on failure.
-    c.dc('stop','api','worker','export-worker')
+    c.dc('stop',*APP_WRITERS)
     if not args.initial_empty_db: backup(c)
     c.dc('run','--rm','--no-deps','api','python','-m','alembic','upgrade','head',label='Explicit Alembic upgrade')
     require(schema(c)==HEAD,'Migration head mismatch')
@@ -229,11 +242,11 @@ def migrate(c,args):
 
 def deploy(c):
     require(c.m['status']=='validated','Release requires local validation')
-    preflight(c)
+    preflight(c,allow_validated_manifest=True)
     c.dc('build',timeout=3600,label='Runtime build')
     c.dc('up','-d','--wait','postgres')
     require(schema(c)==HEAD,'Run the explicit migration command before deploy')
-    c.dc('up','-d','--no-deps','--wait','--wait-timeout','240','api','worker','export-worker')
+    c.dc('up','-d','--no-deps','--wait','--wait-timeout','240',*APP_WRITERS)
     health(c)
 
 
@@ -249,7 +262,7 @@ def validate_release(c,args):
     c.dc('build',timeout=3600,label='Runtime build (validation)')
     c.dc('up','-d','--wait','postgres')
     require(schema(c)==HEAD,'Database is not at '+HEAD+'; run migrate --confirm-migrations first')
-    c.dc('up','-d','--no-deps','--wait','--wait-timeout','240','api','worker','export-worker')
+    c.dc('up','-d','--no-deps','--wait','--wait-timeout','240',*APP_WRITERS)
     health(c)
     stamp=datetime.now(timezone.utc).isoformat()
     notes=(c.m['notes'].split('; local validation required')[0].rstrip()

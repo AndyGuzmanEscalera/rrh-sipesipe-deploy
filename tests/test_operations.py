@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -82,6 +83,16 @@ class EnvironmentTests(unittest.TestCase):
         self.assertEqual(ops.validate_schema_alignment(ROOT), ops.HEAD)
         self.assertEqual(ops.alembic_head_from_runtime(ROOT), ops.HEAD)
         self.assertEqual(ops.worker_healthcheck_revision(ROOT), ops.HEAD)
+
+    def test_compose_export_worker_volume_and_dual_worker_healthchecks(self):
+        compose=(ROOT/'docker-compose.yml').read_text(encoding='utf-8')
+        revisions=re.findall(r'alembic_version"\)\)\.scalar\(\)=="([^"]+)"',compose)
+        self.assertIn('export-worker:',compose)
+        self.assertIn('rrhh_export_data:',compose)
+        self.assertEqual(len(revisions),2)
+        self.assertTrue(all(revision==ops.HEAD for revision in revisions))
+        self.assertEqual(ops.APP_WRITERS,('api','worker','export-worker'))
+        self.assertEqual(ops.HEALTH_SERVICES,('api','worker','export-worker','postgres'))
 
 
 class PromotionTests(unittest.TestCase):

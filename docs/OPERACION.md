@@ -42,9 +42,10 @@ python3 -B scripts/operations.py status
 
 `validate` ejecuta `pytest tests/test_operations.py`, build, comprueba esquema en
 head, levanta `api`, `worker`, `export-worker` y `postgres` healthy. No llama a
-APIs externas. Tras validar en Debian, el `release.json` local queda `validated` solo
-en ese checkout (no es obligatorio commit desde servidor); para promociones
-futuras conviene `validate` en PC y push del manifiesto `validated`.
+APIs externas. Tras validar, `release.json` local pasa a `validated`; `deploy`
+admite únicamente ese cambio sin commit (árbol limpio en el resto). No editar el
+manifiesto a mano. Para promociones futuras conviene `validate` en PC y push del
+manifiesto `validated`.
 
 ## Actualización de Turnos
 

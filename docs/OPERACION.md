@@ -14,6 +14,31 @@ release.json, backend/{Dockerfile,.dockerignore,requirements.txt,app/,alembic/,
 alembic.ini}, scripts/{prepare_deploy.py,operations.py,preflight.sh,deploy.sh,
 validate_release.sh,healthcheck.sh,rollback.sh}, docs/OPERACION.md y tests operativos propios.
 
+## Export-worker — volumen `rrhh_export_data`
+
+El contenedor corre como usuario **rrhh (UID 1000)**. Si el volumen quedó con
+propietario root (`755`), el worker falla al escribir ZIPs. Corrección **sin tocar
+datos de negocio** (ejecutar en SERVITHOR con `.env` del proyecto):
+
+```bash
+export RELEASE_VERSION=$(python3 -c 'import json; print(json.load(open("release.json"))["release"])')
+export SOURCE_SHA=$(python3 -c 'import json; print(json.load(open("release.json"))["source_sha"])')
+docker compose --project-name rrhh-api-deploy --env-file .env -f docker-compose.yml \
+  run --rm --no-deps --user root --entrypoint sh export-worker \
+  -c 'mkdir -p /data/exports && chown -R 1000:1000 /data/exports && chmod 750 /data/exports'
+```
+
+Actualización de **solo aplicación** en SERVITHOR (esquema ya en `0012`, sin
+`migrate --confirm-migrations`):
+
+```bash
+git fetch origin main && git merge --ff-only origin/main
+bash scripts/preflight.sh
+bash scripts/validate_release.sh
+bash scripts/deploy.sh
+bash scripts/healthcheck.sh
+```
+
 ## P0 — Migración bloqueada (`DATABASE_URL` / imagen antigua)
 
 Causa raíz confirmada en deploy: al redefinir `environment` en `api` y

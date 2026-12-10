@@ -35,6 +35,18 @@ def _storage_root() -> Path:
     settings = get_settings()
     root = Path(settings.export_storage_dir or 'data/exports')
     root.mkdir(parents=True, exist_ok=True)
+    probe = root / '.write_probe'
+    try:
+        probe.write_text('ok')
+        probe.unlink(missing_ok=True)
+    except OSError as exc:
+        from app.core.errors import problem
+        raise problem(
+            'export_storage_not_writable',
+            'El directorio de exportación no es escribible por el worker. '
+            'Revise permisos del volumen export (usuario rrhh, UID 1000).',
+            503,
+        ) from exc
     return root
 
 

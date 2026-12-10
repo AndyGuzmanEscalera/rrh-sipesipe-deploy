@@ -1,9 +1,8 @@
 FROM python:3.12-slim
-ARG SOURCE_SHA=unprepared
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 RRHH_SOURCE_SHA=$SOURCE_SHA
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install -r requirements.txt && useradd --create-home rrhh
+RUN pip install -r requirements.txt && useradd --uid 1000 --create-home rrhh
 COPY app ./app
 COPY alembic ./alembic
 COPY alembic.ini .

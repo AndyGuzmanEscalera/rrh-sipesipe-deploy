@@ -15,7 +15,7 @@ from app.db.session import session_factory, get_engine
 from app.attendance.models import BulkExportJob
 from app.exports.pdf_report import build_attendance_pdf
 from app.exports.service import _storage_root
-from app.external.correspondencia.client import CorrespondenciaClient
+from app.exports.correspondencia import correspondencia_client_for_export_job
 from app.reports.service import ReportService
 from app.shifts.management import get_shift
 
@@ -55,7 +55,7 @@ def _shift_label(db, shift_id: str | None) -> tuple[str, str]:
     return row.name, blocks
 
 
-def process_job(db, job: BulkExportJob, client: CorrespondenciaClient) -> None:
+def process_job(db, job: BulkExportJob, client) -> None:
     root = _storage_root() / str(job.id)
     root.mkdir(parents=True, exist_ok=True)
     incidents = list(job.incidents or [])
@@ -95,7 +95,6 @@ def process_job(db, job: BulkExportJob, client: CorrespondenciaClient) -> None:
 
 
 def run_once(factory=session_factory) -> bool:
-    client = CorrespondenciaClient()
     with factory() as db:
         active = db.scalar(select(BulkExportJob.id).where(
             BulkExportJob.status == 'processing').limit(MAX_CONCURRENT))
@@ -115,6 +114,7 @@ def run_once(factory=session_factory) -> bool:
         job_id = job.id
     with factory() as db:
         job = db.get(BulkExportJob, job_id)
+        client = correspondencia_client_for_export_job(list(job.employee_plan or []))
         try:
             process_job(db, job, client)
         except Exception as exc:
@@ -128,6 +128,7 @@ def run_once(factory=session_factory) -> bool:
 
 def poll_loop(factory=session_factory, sleep_seconds: float | None = None):
     recover_interrupted_jobs(factory)
+    _storage_root()  # falla temprano si EXPORT_STORAGE_DIR no es escribible
     delay = sleep_seconds or get_settings().worker_poll_seconds
     while True:
         if not run_once(factory):

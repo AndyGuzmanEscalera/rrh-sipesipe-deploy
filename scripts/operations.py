@@ -232,6 +232,25 @@ def build_runtime(c,*,label='Runtime build'):
     c.dc('build','--build-arg',f'SOURCE_SHA={c.m["source_sha"]}',timeout=3600,label=label)
 
 
+def verify_export_worker_runtime(c):
+    import time
+
+    time.sleep(8)
+    cid=c.dc('ps','-q','export-worker').strip()
+    require(cid,'export-worker not running after compose up')
+    state=json.loads(c.run(['docker','inspect','--format','{{json .State}}',cid]))
+    require(state.get('Running'),'export-worker container not running')
+    restarts=state.get('RestartCount',0)
+    require(restarts==0,f'export-worker unstable (RestartCount={restarts})')
+    health_status=state.get('Health',{}).get('Status')
+    require(health_status=='healthy',f'export-worker health is {health_status!r}')
+    c.dc('run','--rm','--no-deps','export-worker','python','-B','-m','app.exports.worker','--once',
+        label='Export worker idle cycle')
+    c.dc('run','--rm','--no-deps','export-worker','python','-B','-c',
+        'from app.exports.service import _storage_root; _storage_root()',
+        label='Export storage writable check')
+
+
 def verify_migration_runtime(c):
     heads=c.dc('run','--rm','--no-deps','api','python','-m','alembic','heads',label='Runtime Alembic heads').strip()
     last=heads.splitlines()[-1].strip() if heads else ''
@@ -296,6 +315,7 @@ def validate_release(c,args):
     require(schema(c)==HEAD,'Database is not at '+HEAD+'; run migrate --confirm-migrations first')
     c.dc('up','-d','--no-deps','--wait','--wait-timeout','240',*APP_WRITERS)
     health(c)
+    verify_export_worker_runtime(c)
     stamp=datetime.now(timezone.utc).isoformat()
     notes=(c.m['notes'].split('; local validation required')[0].rstrip()
         +'; validated locally '+stamp+' on host '+socket.gethostname()

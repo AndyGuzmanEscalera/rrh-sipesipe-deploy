@@ -17,6 +17,7 @@ from app.reports.router import router as reports
 from app.attendance.exit_slips_router import router as exit_slips
 from app.attendance.mark_justifications_router import router as mark_justifications
 from app.exports.router import router as exports
+from app.dashboard.router import router as dashboard
 from app.external.correspondencia.router import router as masters
 from app.external.correspondencia.session_router import router as session_router
 from app.db.session import get_db
@@ -41,7 +42,7 @@ async def lifespan(_app: FastAPI):
 app=FastAPI(title='RRHH Sipe Sipe API',version='0.1.0',lifespan=lifespan)
 app.add_middleware(SafeErrorMiddleware)
 configure_cors(app,get_settings())
-for router in (biometric,attendance,shifts,reports,exit_slips,mark_justifications,exports,masters):
+for router in (biometric,attendance,shifts,reports,exit_slips,mark_justifications,exports,dashboard,masters):
     app.include_router(router,dependencies=[Depends(get_actor)])
 app.include_router(session_router)
 

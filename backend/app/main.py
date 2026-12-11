@@ -80,7 +80,7 @@ def health_export_worker(db=Depends(get_db)):
 @app.exception_handler(CorrespondenciaError)
 async def external_error(request,exc):
     logger.warning('Correspondencia request failed code=%s path=%s',exc.code,request.url.path)
-    return JSONResponse({'detail':{'code':exc.code,'message':'Consulta a Correspondencia no completada.'}},status_code=exc.status)
+    return JSONResponse({'detail':{'code':exc.code,'message':'No se pudo cargar la información de funcionarios. Intente nuevamente.'}},status_code=exc.status)
 
 
 @app.exception_handler(BiometricApiError)

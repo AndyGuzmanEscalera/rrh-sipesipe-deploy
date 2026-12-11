@@ -45,6 +45,8 @@ class FrozenExportPlanClient:
                 first_name=first,
                 last_name=last or '',
                 document_number=row.get('document_number'),
+                unit_name=row.get('unit_name'),
+                position_name=row.get('position_name'),
                 contract_type=row.get('contract_type'),
                 is_active=True,
             )

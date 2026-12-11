@@ -252,7 +252,7 @@ def _employee_directory(client, *, search=None, contract_type=None, is_active=No
     matched = []
     page = 1
     total_pages = 1
-    params = {'page_size': 200}
+    params = {'page_size': 100, 'include_deleted': True}
     if search:
         params['search'] = search.strip()
     if contract_type:
@@ -274,13 +274,8 @@ def list_exit_authorizations_admin(
         reason_code=None, contract_type=None, is_active=None, include_voided=False):
     if page < 1 or page_size < 1 or page_size > 200:
         raise problem('invalid_pagination', 'Página o tamaño inválido.', 422)
-    employee_filter = None
-    if search or contract_type:
-        employees = _employee_directory(
-            client, search=search, contract_type=contract_type, is_active=is_active if is_active is not None else True)
-        employee_filter = {row.id for row in employees}
-        if not employee_filter:
-            return {'page': page, 'page_size': page_size, 'total': 0, 'total_pages': 1, 'items': []}
+    directory = _employee_directory(client)
+    employee_by_id = {employee.id: employee for employee in directory}
 
     query = select(ExitAuthorization).order_by(
         ExitAuthorization.authorized_from.desc(), ExitAuthorization.created_at.desc())
@@ -296,23 +291,38 @@ def list_exit_authorizations_admin(
     if date_to is not None:
         query = query.where(
             ExitAuthorization.authorized_from < datetime.combine(date_to + timedelta(days=1), time.min))
-    if employee_filter is not None:
-        query = query.where(ExitAuthorization.employee_id_external.in_(employee_filter))
+    if contract_type:
+        employee_ids = {employee.id for employee in directory
+                        if (employee.contract_type or '').casefold() == contract_type.casefold()}
+        query = query.where(ExitAuthorization.employee_id_external.in_(employee_ids))
+    if search and search.strip():
+        from unicodedata import combining, normalize
+        from sqlalchemy import or_
+
+        def fold(value):
+            return ''.join(char for char in normalize('NFKD', value.casefold())
+                           if not combining(char))
+
+        needle = fold(search.strip())
+        employee_ids = {
+            row.id for row in directory if needle in fold(
+                f'{row.first_name} {row.last_name} {row.document_number or ""}')
+        }
+        accent_chars = 'áéíóúüñ'
+        detail = func.translate(func.lower(ExitAuthorization.detail), accent_chars, 'aeiouun')
+        reason = func.translate(func.lower(ExitAuthorization.reason), accent_chars, 'aeiouun')
+        reason_codes = [code for code, label in EXIT_AUTH_REASONS.items() if needle in fold(label)]
+        query = query.where(or_(ExitAuthorization.employee_id_external.in_(employee_ids),
+                                detail.contains(needle, autoescape=True),
+                                reason.contains(needle, autoescape=True),
+                                ExitAuthorization.reason_code.in_(reason_codes)))
 
     total = db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows = list(db.scalars(query.offset((page - 1) * page_size).limit(page_size)))
-    cache = {}
     items = []
     for row in rows:
         payload = _row_output(row)
-        employee_id = row.employee_id_external
-        if employee_id not in cache:
-            try:
-                employee = client.get_employee(employee_id)
-                cache[employee_id] = employee
-            except Exception:
-                cache[employee_id] = None
-        employee = cache[employee_id]
+        employee = employee_by_id.get(row.employee_id_external)
         if employee is not None:
             payload['employee_name'] = f'{employee.first_name} {employee.last_name}'.strip()
             payload['employee_ci'] = employee.document_number

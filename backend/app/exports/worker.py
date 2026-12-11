@@ -2,6 +2,7 @@
 import argparse
 import logging
 import time
+from tempfile import TemporaryDirectory
 import uuid
 import zipfile
 from datetime import datetime, timezone
@@ -30,7 +31,12 @@ def recover_interrupted_jobs(factory=session_factory):
         for job in rows:
             job.status = 'pending'
             job.started_at = None
-            job.error_message = 'Recuperación tras interrupción del worker.'
+            job.error_message = None
+            job.processed_count = 0
+            job.generated_count = 0
+            job.skipped_count = 0
+            job.error_count = 0
+            job.incidents = []
         if rows:
             db.commit()
 
@@ -56,8 +62,12 @@ def _shift_label(db, shift_id: str | None) -> tuple[str, str]:
 
 
 def process_job(db, job: BulkExportJob, client) -> None:
-    root = _storage_root() / str(job.id)
-    root.mkdir(parents=True, exist_ok=True)
+    storage = _storage_root()
+    with TemporaryDirectory(prefix=f'{job.id}-', dir=storage) as workspace:
+        _write_job(db, job, client, Path(workspace), storage)
+
+
+def _write_job(db, job, client, root: Path, storage: Path):
     incidents = list(job.incidents or [])
     service = ReportService(db, client)
     for entry in job.employee_plan:
@@ -73,7 +83,7 @@ def process_job(db, job: BulkExportJob, client) -> None:
             folder = _safe_folder(entry.get('contract_type'))
             target_dir = root / folder
             target_dir.mkdir(parents=True, exist_ok=True)
-            file_name = f"{entry.get('document_number') or entry['employee_id']}.pdf"
+            file_name = f"{employee_id}.pdf"
             (target_dir / file_name).write_bytes(pdf_bytes)
             job.generated_count += 1
         except Exception as exc:
@@ -82,10 +92,12 @@ def process_job(db, job: BulkExportJob, client) -> None:
             incidents.append({'employee_id': entry['employee_id'], 'error': str(exc)[:300]})
         finally:
             db.commit()
-    zip_path = _storage_root() / f'{job.id}.zip'
-    with zipfile.ZipFile(zip_path, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+    zip_path = storage / f'{job.id}.zip'
+    temporary_zip = root / 'export.zip'
+    with zipfile.ZipFile(temporary_zip, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         for path in root.rglob('*.pdf'):
             archive.write(path, arcname=str(path.relative_to(root)))
+    temporary_zip.replace(zip_path)
     job.zip_path = str(zip_path)
     job.incidents = incidents
     job.status = 'completed' if job.generated_count else 'failed'
@@ -117,10 +129,10 @@ def run_once(factory=session_factory) -> bool:
         client = correspondencia_client_for_export_job(list(job.employee_plan or []))
         try:
             process_job(db, job, client)
-        except Exception as exc:
+        except Exception:
             logger.exception('Bulk export job failed job=%s', job_id)
             job.status = 'failed'
-            job.error_message = str(exc)[:500]
+            job.error_message = 'No se pudo generar el archivo de exportación.'
             job.finished_at = datetime.now(timezone.utc)
         db.commit()
     return True

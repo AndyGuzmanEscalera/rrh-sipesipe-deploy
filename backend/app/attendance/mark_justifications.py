@@ -53,18 +53,18 @@ def _audit(db, justification_id, action, actor_id, detail):
 def _resolve_recipients(client, db, scope_type: str, shift_ids: list[uuid.UUID],
                         employee_ids: list[uuid.UUID]) -> dict:
     if scope_type == SCOPE_ALL:
-        recipients = []
+        recipients = set()
         page = 1
         total_pages = 1
         while page <= total_pages:
-            rows, current, pages = client.list_employees(page=page, page_size=200, is_active=True)
+            rows, current, pages = client.list_employees(page=page, page_size=100, is_active=True)
             total_pages = max(pages, total_pages)
             if current != page:
                 break
-            recipients.extend(str(row.id) for row in rows)
+            recipients.update(str(row.id) for row in rows)
             page += 1
         return {'scope_type': scope_type, 'recipient_count': len(recipients),
-                'recipients_preview': recipients[:50]}
+                'recipients_preview': sorted(recipients)[:50]}
 
     if scope_type == SCOPE_SHIFTS:
         if not shift_ids:
@@ -74,14 +74,14 @@ def _resolve_recipients(client, db, scope_type: str, shift_ids: list[uuid.UUID],
         recipients = [employee_id for employee_id, info in snapshot.items()
                       if info.get('shift_id') in shift_keys]
         return {'scope_type': scope_type, 'shift_ids': sorted(shift_keys),
-                'recipient_count': len(recipients), 'recipients_preview': recipients[:50]}
+                'recipient_count': len(recipients), 'recipients_preview': sorted(recipients)[:50]}
 
     if scope_type == SCOPE_EMPLOYEES:
         if not employee_ids:
             raise problem('invalid_mark_justification', 'Indique al menos un funcionario.', 422)
         for employee_id in employee_ids:
             client.get_employee(employee_id)
-        values = [str(value) for value in employee_ids]
+        values = sorted({str(value) for value in employee_ids})
         return {'scope_type': scope_type, 'recipient_count': len(values),
                 'recipients_preview': values[:50]}
 
@@ -93,9 +93,11 @@ def _validate_scope(payload: MarkJustificationInput):
         raise problem('invalid_mark_justification', 'El ámbito no es válido.', 422)
 
 
-def _row_output(row: MarkJustification, employees: list[uuid.UUID] | None = None):
+def _row_output(row: MarkJustification, employees: list[uuid.UUID] | None = None,
+                recipient_count: int | None = None):
     return {
         'id': str(row.id),
+        'recipient_count': recipient_count,
         'starts_at': row.starts_at.isoformat(sep='T', timespec='seconds'),
         'ends_at': row.ends_at.isoformat(sep='T', timespec='seconds'),
         'reason': row.reason,
@@ -117,9 +119,28 @@ def _load_employees(db, justification_id):
 def _save_employees(db, justification_id, employee_ids: list[uuid.UUID]):
     db.execute(delete(MarkJustificationEmployee).where(
         MarkJustificationEmployee.justification_id == justification_id))
-    for employee_id in employee_ids:
+    for employee_id in set(employee_ids):
         db.add(MarkJustificationEmployee(
             justification_id=justification_id, employee_id_external=employee_id))
+
+
+def _last_saved_recipient_counts(db, ids):
+    if not ids:
+        return {}
+    rows = db.scalars(select(MarkJustificationAudit).where(
+        MarkJustificationAudit.justification_id.in_(ids),
+        MarkJustificationAudit.action.in_(('created', 'updated')),
+    ).distinct(MarkJustificationAudit.justification_id).order_by(
+        MarkJustificationAudit.justification_id,
+        MarkJustificationAudit.created_at.desc(),
+        MarkJustificationAudit.id.desc(),
+    ))
+    counts = {}
+    for audit in rows:
+        detail = audit.detail or {}
+        snapshot = detail.get('recipients', detail)
+        counts[audit.justification_id] = snapshot.get('recipient_count')
+    return counts
 
 
 def list_mark_justifications(db, *, date_from=None, date_to=None, active=None, page=1, page_size=50):
@@ -135,10 +156,11 @@ def list_mark_justifications(db, *, date_from=None, date_to=None, active=None, p
     if active is not None:
         query = query.where(MarkJustification.is_active.is_(active))
     rows = list(db.scalars(query.offset((page - 1) * page_size).limit(page_size)))
+    counts = _last_saved_recipient_counts(db, [row.id for row in rows])
     items = []
     for row in rows:
         employees = _load_employees(db, row.id) if row.scope_type == SCOPE_EMPLOYEES else None
-        items.append(_row_output(row, employees))
+        items.append(_row_output(row, employees, counts.get(row.id)))
     return items
 
 
@@ -147,7 +169,8 @@ def get_mark_justification(db, justification_id: uuid.UUID):
     if row is None:
         raise problem('mark_justification_not_found', 'El justificativo no existe.', 404)
     employees = _load_employees(db, row.id) if row.scope_type == SCOPE_EMPLOYEES else None
-    return _row_output(row, employees)
+    counts = _last_saved_recipient_counts(db, [row.id])
+    return _row_output(row, employees, counts.get(row.id))
 
 
 def create_mark_justification(db, client, payload: MarkJustificationInput, actor_id: uuid.UUID):

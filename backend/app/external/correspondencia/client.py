@@ -1,9 +1,14 @@
 from urllib.parse import quote
 from http.cookies import SimpleCookie,CookieError
+import logging
+
 import httpx
 from pydantic import ValidationError
 from app.external.correspondencia.errors import CorrespondenciaError
 from app.external.correspondencia.schemas import Actor, Employee
+
+
+logger = logging.getLogger(__name__)
 
 
 class CorrespondenciaClient:
@@ -59,6 +64,8 @@ class CorrespondenciaClient:
         except httpx.HTTPError:
             raise CorrespondenciaError('correspondencia_unavailable') from None
         if result.status_code >= 300:
+            logger.warning("Correspondencia HTTP %s for %s %s",
+                           result.status_code, method, path.split("/", 2)[:2])
             if method != 'GET' and result.status_code in {400, 409, 422}:
                 raise CorrespondenciaError('employee_write_rejected', result.status_code)
             # Existing Correspondencia auth contract: a verified subject that is

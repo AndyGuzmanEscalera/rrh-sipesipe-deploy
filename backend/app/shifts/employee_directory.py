@@ -103,7 +103,7 @@ def list_employees_directory(
         contract_unspecified=contract_unspecified,
         include_deleted=is_active is None,
     )
-    if not shift_filter or shift_filter == 'all':
+    if page_size <= 100 and (not shift_filter or shift_filter == 'all'):
         payload = client.request(
             'admin/employees',
             _employee_filters(page=page, page_size=page_size, **base_filters),
@@ -124,7 +124,7 @@ def list_employees_directory(
     while current_page <= total_pages:
         payload = client.request(
             'admin/employees',
-            _employee_filters(page=current_page, page_size=200, **base_filters),
+            _employee_filters(page=current_page, page_size=100, **base_filters),
         )
         total_pages = max(int(payload.get('total_pages', 1)), total_pages)
         for row in payload.get('items', []):

@@ -188,10 +188,10 @@ class AttendanceService:
             summary=period_summary(days) if days else None)
         return report
 
-    def report_range(self, employee_id, start, end, *, shift_id=None):
+    def report_range(self, employee_id, start, end, *, shift_id=None, employee=None):
         if not start or not end or not start <= end < date.max or (end - start).days > 366:
             raise problem('invalid_report_range', 'Seleccione un rango válido de hasta 367 días.', 422)
-        employee = self.client.get_employee(employee_id)
+        employee = employee if employee is not None else self.client.get_employee(employee_id)
         header = employee_header(employee)
         document = self._document_number(employee)
         period = EvaluationPeriod(start_date=start, end_exclusive=end + timedelta(days=1))

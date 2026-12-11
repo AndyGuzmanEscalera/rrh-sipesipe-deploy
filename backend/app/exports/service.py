@@ -11,6 +11,7 @@ from app.attendance.models import BulkExportJob
 from app.core.config import get_settings
 from app.core.errors import problem
 from app.external.correspondencia.client import CorrespondenciaClient
+from app.external.correspondencia.errors import CorrespondenciaError
 from app.shifts.employee_directory import active_shift_snapshot
 
 MAX_RANGE_DAYS = 367
@@ -57,12 +58,12 @@ def _validate_range(date_from: date, date_to: date):
 
 def _build_employee_plan(client: CorrespondenciaClient, db, payload: BulkExportInput) -> list[dict]:
     snapshot = active_shift_snapshot(db)
-    allowed_contracts = {value for value in payload.contract_filters if value}
+    allowed_contracts = {value.casefold() for value in payload.contract_filters if value}
     plan = []
     if payload.employees:
         for item in payload.employees:
             employee = client.get_employee(item.employee_id)
-            if allowed_contracts and (employee.contract_type or '') not in allowed_contracts:
+            if allowed_contracts and (employee.contract_type or '').casefold() not in allowed_contracts:
                 raise problem('export_contract_mismatch',
                               'El funcionario no coincide con los filtros de contrato.', 422)
             assigned = snapshot.get(str(employee.id), {})
@@ -70,6 +71,8 @@ def _build_employee_plan(client: CorrespondenciaClient, db, payload: BulkExportI
                 'employee_id': str(employee.id),
                 'full_name': f'{employee.first_name} {employee.last_name}'.strip(),
                 'document_number': employee.document_number,
+                'unit_name': employee.unit_name,
+                'position_name': employee.position_name,
                 'contract_type': employee.contract_type,
                 'contract_type_id': str(item.contract_type_id) if item.contract_type_id else None,
                 'shift_id': assigned.get('shift_id'),
@@ -80,19 +83,21 @@ def _build_employee_plan(client: CorrespondenciaClient, db, payload: BulkExportI
     page = 1
     total_pages = 1
     while page <= total_pages:
-        rows, current, pages = client.list_employees(page=page, page_size=200, is_active=True)
+        rows, current, pages = client.list_employees(page=page, page_size=100, is_active=True)
         total_pages = max(pages, total_pages)
         if current != page:
-            break
+            raise CorrespondenciaError('correspondencia_pagination_invalid')
         for employee in rows:
-            if allowed_contracts and (employee.contract_type or '') not in allowed_contracts:
+            if allowed_contracts and (employee.contract_type or '').casefold() not in allowed_contracts:
                 continue
             assigned = snapshot.get(str(employee.id), {})
             plan.append({
                 'employee_id': str(employee.id),
                 'full_name': f'{employee.first_name} {employee.last_name}'.strip(),
                 'document_number': employee.document_number,
-                'contract_type': employee.contract_type or 'sin_contrato',
+                'unit_name': employee.unit_name,
+                'position_name': employee.position_name,
+                'contract_type': employee.contract_type,
                 'contract_type_id': None,
                 'shift_id': assigned.get('shift_id'),
                 'shift_name': assigned.get('shift_name'),
@@ -147,6 +152,13 @@ def preview_export(db, client, payload: BulkExportInput) -> dict:
     }
 
 
+def list_export_jobs(db, actor_id: uuid.UUID, *, limit: int, offset: int) -> list[dict]:
+    rows = db.scalars(select(BulkExportJob).where(
+        BulkExportJob.created_by_user_id_external == actor_id
+    ).order_by(BulkExportJob.created_at.desc(), BulkExportJob.id.desc()).offset(offset).limit(limit))
+    return [job_output(job) for job in rows]
+
+
 def get_export_job(db, job_id: uuid.UUID, actor_id: uuid.UUID | None = None):
     job = db.get(BulkExportJob, job_id)
     if job is None:
@@ -159,7 +171,8 @@ def get_export_job(db, job_id: uuid.UUID, actor_id: uuid.UUID | None = None):
 def job_output(job: BulkExportJob) -> dict:
     return {
         'id': str(job.id),
-        'status': job.status,
+        'status': ('expired' if job.status == 'completed' and job.expires_at
+                   and job.expires_at <= datetime.now(timezone.utc) else job.status),
         'date_from': job.date_from.isoformat(),
         'date_to': job.date_to.isoformat(),
         'contract_filters': list(job.contract_filters or []),

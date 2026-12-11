@@ -56,7 +56,7 @@ def _list_active_employees(client):
     page = 1
     total_pages = 1
     while page <= total_pages:
-        rows, current, pages = client.list_employees(page=page, page_size=200, is_active=True)
+        rows, current, pages = client.list_employees(page=page, page_size=100, is_active=True)
         total_pages = max(pages, total_pages)
         if current != page:
             break
@@ -71,7 +71,7 @@ def _contract_bucket(contract_type: str | None) -> str:
     return contract_type.strip().lower() or 'sin_contrato'
 
 
-def _aggregate_attendance(client, db, employee_ids: list[uuid.UUID], start: date, end: date):
+def _aggregate_attendance(client, db, employees, start: date, end: date):
     today = local_today()
     service = ReportService(db, client)
     daily = defaultdict(lambda: {'normal': 0, 'with_incidents': 0, 'confirmed_absence': 0})
@@ -87,9 +87,10 @@ def _aggregate_attendance(client, db, employee_ids: list[uuid.UUID], start: date
     evaluated = 0
     skipped = 0
 
-    for employee_id in employee_ids:
+    for employee in employees:
+        employee_id = employee.id
         try:
-            report = service.report_range(employee_id, start, end)
+            report = service.report_range(employee_id, start, min(end, today), employee=employee)
         except Exception:
             skipped += 1
             continue
@@ -167,9 +168,9 @@ def _aggregate_attendance(client, db, employee_ids: list[uuid.UUID], start: date
     }
 
 
-def build_overview(db, client, date_from: date, date_to: date) -> dict:
+def build_overview(db, client, date_from: date, date_to: date, *, actor_id=None) -> dict:
     _validate_range(date_from, date_to)
-    cache_key = (str(date_from), str(date_to))
+    cache_key = (str(actor_id), str(date_from), str(date_to))
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -177,7 +178,7 @@ def build_overview(db, client, date_from: date, date_to: date) -> dict:
     employees = _list_active_employees(client)
     snapshot = active_shift_snapshot(db)
     by_contract = Counter()
-    employee_ids_with_shift: list[uuid.UUID] = []
+    employees_with_shift: list = []
     with_shift = 0
     without_shift = 0
     for employee in employees:
@@ -185,7 +186,7 @@ def build_overview(db, client, date_from: date, date_to: date) -> dict:
         assigned = snapshot.get(str(employee.id))
         if assigned:
             with_shift += 1
-            employee_ids_with_shift.append(employee.id)
+            employees_with_shift.append(employee)
         else:
             without_shift += 1
 
@@ -246,7 +247,7 @@ def build_overview(db, client, date_from: date, date_to: date) -> dict:
     ).order_by(Sync.created_at.desc(), Sync.id.desc()).limit(1))
 
     attendance = _aggregate_attendance(
-        client, db, employee_ids_with_shift, date_from, date_to)
+        client, db, employees_with_shift, date_from, date_to)
 
     payload = {
         'generated_at': datetime.now(timezone.utc).isoformat(),

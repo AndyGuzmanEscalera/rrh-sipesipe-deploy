@@ -1,0 +1,16 @@
+name: rrhh_attendance_pdf
+publish_to: none
+environment:
+  sdk: '>=3.4.4 <4.0.0'
+dependencies:
+  intl: 0.19.0
+  pdf: 3.11.1
+
+# Match the versions locked by the official Flutter template, including
+# packages normally pinned by the Flutter SDK.
+dependency_overrides:
+  clock: 1.1.1
+  collection: 1.18.0
+  meta: 1.12.0
+  path: 1.9.0
+  vector_math: 2.1.4

@@ -1,0 +1,12 @@
+{
+  "frontend_sha": "4183cadfb091d684babfd7833893f902ea3611eb",
+  "sha256": {
+    "lib/features/attendance/models/attendance_pdf.dart": "b6184029570fd4c3832b024151cc9c564ce8abcb1f87fa3d1b03dc8600391ad9",
+    "packages/rrhh_repository/lib/src/features/attendance/entities/attendance_models.dart": "226a88ec3c16897f1ecb3edba02d56d9ffa7bcbab66f68712a6b2cffa3f376e1",
+    "packages/rrhh_repository/lib/src/features/attendance/entities/work_shift.dart": "91abf1e956566722509cd9dc82de36954ccbfc34a67174ba76b09acf156fd6af",
+    "lib/features/attendance/models/attendance_presentation.dart": "19d531cc893497f34d902dabb3ddb01ebf2c25b2f18690ffddd9f9cb3e28e6c9",
+    "lib/features/attendance/models/institutional_period.dart": "1e73fc29d68903c5ea340257c73b79bef4c1c119d9dc2c58df4ee24cfa1fbbff",
+    "lib/core/app/app_identity.dart": "183d78a4c5c94fde83bcea389fe85453045cdcfdfde1a4901b7d5ebdfba115fe",
+    "assets/branding/sipe_sipe_crest.png": "3bdbdc7877f14d6f097428c3d2dfcbe9cd782f497185de30a084e263af29290e"
+  }
+}

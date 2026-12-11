@@ -1,6 +1,8 @@
 """Worker de exportación masiva (poll independiente)."""
 import argparse
 import logging
+import re
+import unicodedata
 import time
 from tempfile import TemporaryDirectory
 import uuid
@@ -11,14 +13,14 @@ from pathlib import Path
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.shifts.models import Segment
 from app.db.session import session_factory, get_engine
 from app.attendance.models import BulkExportJob
 from app.exports.pdf_report import build_attendance_pdf
 from app.exports.service import _storage_root
 from app.exports.correspondencia import correspondencia_client_for_export_job
 from app.reports.service import ReportService
-from app.shifts.management import get_shift
+from app.attendance.special_schedules import list_schedules, schedule_output
+from app.shifts.management import shift_catalog
 
 logger = logging.getLogger(__name__)
 MAX_CONCURRENT = 2
@@ -41,24 +43,38 @@ def recover_interrupted_jobs(factory=session_factory):
             db.commit()
 
 
-def _safe_folder(name: str) -> str:
-    text = (name or 'sin_contrato').strip()
-    return ''.join(char if char.isalnum() or char in '._- ' else '_' for char in text)[:80]
+def _safe_folder(name: str | None) -> str:
+    text = (name or '').strip()
+    folder = ''.join(char if char.isalnum() or char in '._- ' else '_' for char in text)[:80]
+    return folder.strip('. ') or 'sin_contrato'
 
 
-def _shift_label(db, shift_id: str | None) -> tuple[str, str]:
-    if not shift_id:
-        return 'Turno', '-'
-    try:
-        row = get_shift(db, uuid.UUID(shift_id))
-        segments = list(db.scalars(select(Segment).where(
-            Segment.shift_id == row.id).order_by(Segment.sequence)))
-    except (ValueError, TypeError):
-        return 'Turno', '-'
-    blocks = ' | '.join(
-        f'{segment.start_time.strftime("%H:%M")}-{segment.end_time.strftime("%H:%M")}'
-        for segment in segments)
-    return row.name, blocks
+def _employee_filename(full_name: str, employee_id: uuid.UUID, directory: Path) -> str:
+    plain = unicodedata.normalize('NFKD', full_name.upper()).encode('ascii', 'ignore').decode()
+    stem = re.sub(r'[^A-Z0-9]+', '_', plain).strip('_')[:150].rstrip('_') or 'FUNCIONARIO'
+    if stem in {'CON', 'PRN', 'AUX', 'NUL'} or re.fullmatch(r'(?:COM|LPT)[1-9]', stem):
+        stem = 'FUNCIONARIO_' + stem
+    name = f'{stem}.pdf'
+    if (directory / name).exists():
+        name = f'{stem}_{employee_id.hex}.pdf'
+        suffix = 2
+        while (directory / name).exists():
+            name = f'{stem}_{employee_id.hex}_{suffix}.pdf'
+            suffix += 1
+    return name
+
+
+_NO_SHIFT = {
+    'id': '', 'name': 'Sin turno asignado', 'schedule_effective_from': '1901-01-01',
+    'blocks': [],
+}
+
+
+def _pdf_shift(report, assigned_id, shifts_by_name, shifts_by_id):
+    for name in report.configured_shift_names:
+        if name in shifts_by_name:
+            return shifts_by_name[name]
+    return shifts_by_id.get(assigned_id, _NO_SHIFT)
 
 
 def process_job(db, job: BulkExportJob, client) -> None:
@@ -70,6 +86,13 @@ def process_job(db, job: BulkExportJob, client) -> None:
 def _write_job(db, job, client, root: Path, storage: Path):
     incidents = list(job.incidents or [])
     service = ReportService(db, client)
+    shifts = shift_catalog(db, active=True)
+    by_id = {str(shift['id']): shift for shift in shifts}
+    by_name = {}
+    for shift in shifts:
+        by_name.setdefault(shift['name'], shift)
+    schedules = [schedule_output(row, ids) for row, ids in
+                 list_schedules(db, job.date_from, job.date_to, True)]
     for entry in job.employee_plan:
         job.processed_count += 1
         employee_id = uuid.UUID(entry['employee_id'])
@@ -78,12 +101,12 @@ def _write_job(db, job, client, root: Path, storage: Path):
             if not report.days:
                 job.skipped_count += 1
                 continue
-            shift_name, shift_hours = _shift_label(db, entry.get('shift_id'))
-            pdf_bytes = build_attendance_pdf(report, shift_name, shift_hours)
+            shift = _pdf_shift(report, entry.get('shift_id'), by_name, by_id)
+            pdf_bytes = build_attendance_pdf(report, shift, schedules)
             folder = _safe_folder(entry.get('contract_type'))
             target_dir = root / folder
             target_dir.mkdir(parents=True, exist_ok=True)
-            file_name = f"{employee_id}.pdf"
+            file_name = _employee_filename(report.employee.full_name, employee_id, target_dir)
             (target_dir / file_name).write_bytes(pdf_bytes)
             job.generated_count += 1
         except Exception as exc:

@@ -291,6 +291,7 @@ class ServerAttendanceDay {
         }),
         manualDecisions = Map.unmodifiable(Map<String, String>.from(
             j['manual_decisions'] as Map? ?? const {})),
+        workdayMarksActive = j['workday_marks_active'] as bool? ?? true,
         entryTolerances = _entryTolerances(j),
         morningEntry = _date(j['morning_entry']),
         morningExit = _date(j['morning_exit']),
@@ -358,6 +359,7 @@ class ServerAttendanceDay {
   final List<String> eventKinds;
   final Map<String, String> evaluatedRecordKinds;
   final Map<String, String> manualDecisions;
+  final bool workdayMarksActive;
   final DateTime? morningEntry, morningExit, afternoonEntry, finalExit;
   final double? lateMinutes,
       earlyMinutes,
@@ -626,6 +628,8 @@ class BulkExportPreview {
 class BulkExportJob {
   BulkExportJob.fromJson(AttendanceJson j)
       : id = j['id'] as String,
+        outputFormat = j['output_format'] as String? ?? 'zip',
+        filename = j['filename'] as String?,
         status = j['status'] as String,
         dateFrom = DateTime.parse(j['date_from'] as String),
         dateTo = DateTime.parse(j['date_to'] as String),
@@ -643,6 +647,8 @@ class BulkExportJob {
         expiresAt = _date(j['expires_at']);
 
   final String id;
+  final String outputFormat;
+  final String? filename;
   final String status;
   final DateTime dateFrom;
   final DateTime dateTo;

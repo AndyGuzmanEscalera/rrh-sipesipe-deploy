@@ -223,6 +223,7 @@ class DailyEvaluation(FrozenModel):
     # marca no participa en el calculo del dia.
     excluded_record_ids: tuple[str, ...] = ()
     manual_decisions: dict[str, str] = Field(default_factory=dict)
+    workday_marks_active: bool = True
     morning_entry: datetime | None = None
     morning_exit: datetime | None = None
     afternoon_entry: datetime | None = None

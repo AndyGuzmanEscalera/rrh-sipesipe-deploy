@@ -1,8 +1,8 @@
 {
-  "frontend_sha": "4183cadfb091d684babfd7833893f902ea3611eb",
+  "frontend_sha": "1b08c23551daa8a3a0b25878c68f0c42dc3f2ebb",
   "sha256": {
-    "lib/features/attendance/models/attendance_pdf.dart": "b6184029570fd4c3832b024151cc9c564ce8abcb1f87fa3d1b03dc8600391ad9",
-    "packages/rrhh_repository/lib/src/features/attendance/entities/attendance_models.dart": "226a88ec3c16897f1ecb3edba02d56d9ffa7bcbab66f68712a6b2cffa3f376e1",
+    "lib/features/attendance/models/attendance_pdf.dart": "ad4bdf78acb4af95895591112991a509156416aa59a6e9792c4f7802cedac485",
+    "packages/rrhh_repository/lib/src/features/attendance/entities/attendance_models.dart": "3d55d5596d0b8c0cb589467db7c622d7c825d09492d53608d0d709329a45b090",
     "packages/rrhh_repository/lib/src/features/attendance/entities/work_shift.dart": "91abf1e956566722509cd9dc82de36954ccbfc34a67174ba76b09acf156fd6af",
     "lib/features/attendance/models/attendance_presentation.dart": "19d531cc893497f34d902dabb3ddb01ebf2c25b2f18690ffddd9f9cb3e28e6c9",
     "lib/features/attendance/models/institutional_period.dart": "1e73fc29d68903c5ea340257c73b79bef4c1c119d9dc2c58df4ee24cfa1fbbff",

@@ -7,7 +7,15 @@ conserva cuando la misma marca vuelve a importarse o a sincronizarse.
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from app.core.errors import problem
-from app.attendance.models import RecordActivation, RecordActivationAudit
+from app.attendance.models import RecordActivation, RecordActivationAudit, WorkdayActivationAudit
+
+
+def inactive_workdays(db, employee_id, start, end):
+    audit = WorkdayActivationAudit
+    latest = db.scalars(select(audit).where(
+        audit.employee_id == employee_id, audit.day.between(start, end)
+    ).distinct(audit.day).order_by(audit.day, audit.id.desc()))
+    return {row.day for row in latest if not row.is_active}
 
 
 def record_activation_states(db, record_ids=()):

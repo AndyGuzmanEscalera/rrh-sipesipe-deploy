@@ -93,12 +93,18 @@ def _write_job(db, job, client, root: Path, storage: Path):
         by_name.setdefault(shift['name'], shift)
     schedules = [schedule_output(row, ids) for row, ids in
                  list_schedules(db, job.date_from, job.date_to, True)]
-    for entry in job.employee_plan:
+    consolidated = job.output_format == 'pdf'
+    plan = job.employee_plan
+    if consolidated:
+        plan = sorted(plan, key=lambda row: ((row.get('contract_type') or '').casefold(),
+                                             row['full_name'].casefold(), row['employee_id']))
+    documents = []
+    for entry in plan:
         job.processed_count += 1
         employee_id = uuid.UUID(entry['employee_id'])
         try:
             report = service.report_range(employee_id, job.date_from, job.date_to)
-            if not report.days:
+            if not report.days and not consolidated:
                 job.skipped_count += 1
                 continue
             shift = _pdf_shift(report, entry.get('shift_id'), by_name, by_id)
@@ -107,7 +113,9 @@ def _write_job(db, job, client, root: Path, storage: Path):
             target_dir = root / folder
             target_dir.mkdir(parents=True, exist_ok=True)
             file_name = _employee_filename(report.employee.full_name, employee_id, target_dir)
-            (target_dir / file_name).write_bytes(pdf_bytes)
+            path = target_dir / file_name
+            path.write_bytes(pdf_bytes)
+            documents.append(path)
             job.generated_count += 1
         except Exception as exc:
             logger.exception('Bulk export failed for employee=%s job=%s', employee_id, job.id)
@@ -115,13 +123,23 @@ def _write_job(db, job, client, root: Path, storage: Path):
             incidents.append({'employee_id': entry['employee_id'], 'error': str(exc)[:300]})
         finally:
             db.commit()
-    zip_path = storage / f'{job.id}.zip'
-    temporary_zip = root / 'export.zip'
-    with zipfile.ZipFile(temporary_zip, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in root.rglob('*.pdf'):
-            archive.write(path, arcname=str(path.relative_to(root)))
-    temporary_zip.replace(zip_path)
-    job.zip_path = str(zip_path)
+    if documents:
+        extension = 'pdf' if consolidated else 'zip'
+        destination = storage / f'{job.id}.{extension}'
+        temporary = root / f'export.{extension}'
+        if consolidated:
+            import pikepdf
+            with pikepdf.Pdf.new() as merged:
+                for path in documents:
+                    with pikepdf.Pdf.open(path) as source:
+                        merged.pages.extend(source.pages)
+                merged.save(temporary)
+        else:
+            with zipfile.ZipFile(temporary, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                for path in documents:
+                    archive.write(path, arcname=str(path.relative_to(root)))
+        temporary.replace(destination)
+        job.zip_path = str(destination)
     job.incidents = incidents
     job.status = 'completed' if job.generated_count else 'failed'
     if job.status == 'failed' and not job.error_message:

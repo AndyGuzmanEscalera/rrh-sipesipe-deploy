@@ -207,6 +207,19 @@ class MarkJustificationAudit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class WorkdayActivationAudit(Base):
+    __tablename__ = 'attendance_workday_activation_audit'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[uuid.UUID]
+    day: Mapped[date]
+    is_active: Mapped[bool]
+    reason: Mapped[str | None] = mapped_column(String(300))
+    actor_user_id: Mapped[uuid.UUID]
+    record_ids: Mapped[list] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    __table_args__ = (Index('ix_attendance_workday_activation_scope', 'employee_id', 'day', 'id'),)
+
+
 class BulkExportJob(Base):
     __tablename__ = 'attendance_bulk_export_jobs'
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -215,6 +228,7 @@ class BulkExportJob(Base):
     date_to: Mapped[date] = mapped_column(Date)
     contract_filters: Mapped[list] = mapped_column(JSONB, default=list)
     employee_plan: Mapped[list] = mapped_column(JSONB, default=list)
+    output_format: Mapped[str] = mapped_column(String(3), server_default='zip')
     total_employees: Mapped[int] = mapped_column(Integer, default=0)
     processed_count: Mapped[int] = mapped_column(Integer, default=0)
     generated_count: Mapped[int] = mapped_column(Integer, default=0)

@@ -184,18 +184,7 @@ Future<List<int>> buildAttendancePdf(
                 style:
                     pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9)),
             pw.SizedBox(height: 5),
-            pw.Row(children: [
-              pw.Expanded(
-                  child: _field('Atraso (min)',
-                      _pdfMinutes(report.summary?.lateMinutes))),
-              pw.Expanded(
-                  child: _field(
-                      'Salida anticipada (min)',
-                      _pdfMinutes(report.summary?.earlyMinutes))),
-              pw.Expanded(
-                  child: _field('Horas extra (min)',
-                      _pdfMinutes(report.summary?.overtimeMinutes))),
-            ]),
+            _field('Atraso (min)', _pdfMinutes(report.summary?.lateMinutes)),
           ],
         ),
       ),
@@ -225,9 +214,6 @@ List<String> _pdfTableHeaders(bool singleShift) => [
         'Sal. 2',
       ],
       'Atraso',
-      'Sal. ant.',
-      'H. extra',
-      'Marc.',
       'Estado',
       'Observaciones',
     ];
@@ -240,11 +226,8 @@ Map<int, pw.TableColumnWidth> _pdfColumnWidths(bool singleShift) {
     map[index++] = const pw.FlexColumnWidth(0.78);
   }
   map[index++] = const pw.FlexColumnWidth(0.62);
-  map[index++] = const pw.FlexColumnWidth(0.62);
-  map[index++] = const pw.FlexColumnWidth(0.62);
-  map[index++] = const pw.FlexColumnWidth(0.5);
-  map[index++] = const pw.FlexColumnWidth(0.82);
-  map[index] = const pw.FlexColumnWidth(2.45);
+  map[index++] = const pw.FlexColumnWidth(1.0);
+  map[index] = const pw.FlexColumnWidth(4.0);
   return map;
 }
 
@@ -255,11 +238,9 @@ Map<int, pw.Alignment> _pdfCellAlignments(bool singleShift) {
   for (var i = 1; i < numericStart; i++) {
     map[i] = pw.Alignment.center;
   }
-  for (var i = numericStart; i < numericStart + 4; i++) {
-    map[i] = pw.Alignment.centerRight;
-  }
-  map[numericStart + 4] = pw.Alignment.centerLeft;
-  map[numericStart + 5] = pw.Alignment.topLeft;
+  map[numericStart] = pw.Alignment.centerRight;
+  map[numericStart + 1] = pw.Alignment.centerLeft;
+  map[numericStart + 2] = pw.Alignment.topLeft;
   return map;
 }
 
@@ -304,9 +285,6 @@ List<dynamic> _attendanceRow(ServerAttendanceDay day, bool singleShift) {
     attendanceDate(day.date),
     ...times,
     _pdfMinutes(day.lateMinutes),
-    _pdfMinutes(day.earlyMinutes),
-    _pdfMinutes(day.overtimeMinutes),
-    '${day.records.length}',
     attendanceStatusLabel(day.status),
     pw.Container(
       alignment: pw.Alignment.topLeft,

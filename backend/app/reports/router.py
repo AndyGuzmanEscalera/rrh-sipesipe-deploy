@@ -13,7 +13,7 @@ from app.attendance.exit_authorizations import (
 )
 from app.attendance.evaluation_models import IndividualReport
 from app.attendance.interval import parse_moment, report_interval
-from app.attendance.models import MarkReview
+from app.attendance.models import MarkReview, WorkdayActivationAudit
 from app.core.errors import problem
 from app.core.security import make_client, require_permission
 from app.db.session import get_db
@@ -39,6 +39,30 @@ class ExitAuthorizationInput(BaseModel):
     detail: str | None = Field(default=None, max_length=500)
     sheet_number: str | None = Field(default=None, max_length=100)
     reason: str | None = Field(default=None, max_length=500)
+
+
+class WorkdayActivationInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
+    is_active: bool
+    reason: str | None = Field(default=None, max_length=300)
+
+
+@router.put('/rrhh/attendance/employees/{employee_id}/days/{day}/activation')
+def activate_workday(employee_id: uuid.UUID, day: date, payload: WorkdayActivationInput,
+                     db=Depends(get_db), actor=Depends(require_permission('rrhh.manage')),
+                     client=Depends(make_client)):
+    if not payload.is_active and not payload.reason:
+        raise problem('activation_reason_required', 'Indique el motivo de desactivación.', 422)
+    scope = f'workday-activation:{employee_id}:{day}'
+    db.execute(text('SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))'), {'scope': scope})
+    result = ReportService(db, client).report_range(employee_id, day, day).days[0]
+    if result.workday_marks_active != payload.is_active:
+        db.add(WorkdayActivationAudit(employee_id=employee_id, day=day,
+                                     is_active=payload.is_active, reason=payload.reason,
+                                     actor_user_id=actor.id,
+                                     record_ids=[mark.record_id for mark in result.original_records]))
+        db.commit()
+    return {'workday_marks_active': payload.is_active}
 
 
 @router.put('/rrhh/attendance/employees/{employee_id}/shifts/{shift_id}/days/{day}/review')

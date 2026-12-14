@@ -1,6 +1,8 @@
 """Aplica hojas de salida sobre la evaluación diaria sin inventar marcaciones."""
 
-from app.attendance.evaluation import _absence_seconds, _expected_work_intervals, _minutes
+from app.attendance.evaluation import (
+    _absence_seconds, _expected_work_intervals, _minutes, authorized_entry_anchor,
+)
 from app.attendance.evaluation_models import (
     DailyEvaluation, DayStatus, EventKind, ExitAuthorizationSnapshot,
     IncidentType, Severity,
@@ -35,12 +37,13 @@ def _merge_intervals(intervals):
 
 
 def apply_exit_authorizations(
-        day: DailyEvaluation, rows: list[ExitAuthorization] | None) -> DailyEvaluation:
+        day: DailyEvaluation, rows: list[ExitAuthorization] | None, *,
+        ordered_marks: bool = False) -> DailyEvaluation:
     active = [row for row in (rows or []) if row.is_active]
     if not active:
         return day
     active = sorted(active, key=lambda row: row.authorized_from)
-    return _apply_all(day, active)
+    return _apply_all(day, active, ordered_marks=ordered_marks)
 
 
 def apply_exit_authorization(day: DailyEvaluation, row: ExitAuthorization | None) -> DailyEvaluation:
@@ -49,7 +52,7 @@ def apply_exit_authorization(day: DailyEvaluation, row: ExitAuthorization | None
     return _apply_all(day, [row])
 
 
-def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization]) -> DailyEvaluation:
+def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization], *, ordered_marks=False) -> DailyEvaluation:
     if day.schedule is None or not day.schedule.events:
         observations = [format_observation(row) for row in rows]
         snapshots = tuple(
@@ -77,7 +80,8 @@ def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization]) -> DailyEval
     event_by_kind = {event.kind: event for event in events}
     auth_ranges = []
     for row in rows:
-        clipped = interval_for_day(row, day.date)
+        clipped = ((row.authorized_from, row.authorized_to) if ordered_marks
+                   else interval_for_day(row, day.date))
         if clipped is not None:
             auth_ranges.append(clipped)
     if not auth_ranges:
@@ -86,23 +90,32 @@ def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization]) -> DailyEval
     def covered_by_any(event) -> bool:
         return any(_event_covered(event, start, end) for start, end in auth_ranges)
 
+    returns_required = set()
+    if ordered_marks:
+        for entry, exit_event in zip(events[::2], events[1::2]):
+            anchor = authorized_entry_anchor(entry.expected_at, exit_event.expected_at, auth_ranges)
+            if entry.expected_at < anchor < exit_event.expected_at:
+                returns_required.add(entry.kind)
+
     justified_missing = tuple(
         assessment.expected.kind.value
         for assessment in day.events
         if assessment.record_id is None and assessment.association == 'MISSING'
         and covered_by_any(assessment.expected)
+        and assessment.expected.kind not in returns_required
     )
 
     filtered_incidents = []
     for incident in day.incidents:
         if incident.type is IncidentType.MISSING_MARK and incident.event_kind:
             event = event_by_kind.get(incident.event_kind)
-            if event is not None and covered_by_any(event):
+            if event is not None and covered_by_any(event) and event.kind not in returns_required:
                 continue
         if incident.event_kind and incident.severity is not Severity.INFO:
             event = event_by_kind.get(incident.event_kind)
-            if event is not None and incident.type in (
-                    IncidentType.LATE, IncidentType.EARLY_EXIT, IncidentType.LATE_RETURN) and covered_by_any(event):
+            covered_types = ((IncidentType.EARLY_EXIT,) if ordered_marks
+                             else (IncidentType.LATE, IncidentType.EARLY_EXIT, IncidentType.LATE_RETURN))
+            if event is not None and incident.type in covered_types and covered_by_any(event):
                 continue
         if incident.type is IncidentType.ABSENCE:
             continue
@@ -129,13 +142,26 @@ def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization]) -> DailyEval
     absence_seconds = None
     if expected_intervals and presence_intervals:
         absence_seconds = _absence_seconds(expected_intervals, presence_intervals)
+        if ordered_marks:
+            # A gap already assessed as a late return is not also an absence.
+            assessed_gaps = []
+            for assessment in day.events:
+                if assessment.late_seconds and assessment.recorded_at:
+                    anchor = assessment.expected.expected_at
+                    for entry, exit_event in zip(events[::2], events[1::2]):
+                        if entry.kind == assessment.expected.kind:
+                            anchor = authorized_entry_anchor(anchor, exit_event.expected_at, auth_ranges)
+                    assessed_gaps.append((anchor, assessment.recorded_at))
+            absence_seconds = _absence_seconds(
+                expected_intervals, _merge_intervals([*presence_intervals, *assessed_gaps]))
 
     late_seconds = 0
     early_seconds = 0
     for assessment in day.events:
+        if ordered_marks or not covered_by_any(assessment.expected):
+            late_seconds += assessment.late_seconds or 0
         if covered_by_any(assessment.expected):
             continue
-        late_seconds += assessment.late_seconds or 0
         early_seconds += assessment.early_exit_seconds or 0
 
     severities = {incident.severity for incident in filtered_incidents}

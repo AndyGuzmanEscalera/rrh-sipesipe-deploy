@@ -44,5 +44,6 @@ def bulk_export_status(job_id: uuid.UUID, db=Depends(get_db),
 def download_bulk_export(job_id: uuid.UUID, db=Depends(get_db),
                          actor=Depends(require_permission('rrhh.read'))):
     path = zip_file_for_job(db, job_id, actor.id)
-    return FileResponse(path, media_type='application/zip',
-                        filename=f'asistencia_{job_id}.zip')
+    job = get_export_job(db, job_id, actor_id=actor.id)
+    media_type = 'application/pdf' if job['output_format'] == 'pdf' else 'application/zip'
+    return FileResponse(path, media_type=media_type, filename=job['filename'])

@@ -4,7 +4,9 @@ from bisect import bisect_right
 from datetime import date,datetime,time,timedelta
 from sqlalchemy import select
 from app.attendance.models import MarkReview
+from app.attendance.record_activations import inactive_workdays
 from app.core.clock import local_now, local_today
+from app.core.config import get_settings
 from app.core.errors import problem
 from app.attendance.repository import AttendanceRepository,employee_header
 from app.attendance.periods import period_for
@@ -33,6 +35,7 @@ def _schedule_shift_uuid(schedule):
 class AttendanceService:
     def __init__(self,db,client,today_fn=local_today,now_fn=local_now):
         self.db,self.client,self.today_fn,self.now_fn=db,client,today_fn,now_fn
+        self.ordered_marks = get_settings().attendance_ordered_marks
         self.repository=AttendanceRepository(db)
         self.shifts=ShiftRepository(db)
         # Jornadas institucionales activas del periodo evaluado (prioridad global).
@@ -134,6 +137,8 @@ class AttendanceService:
             now = self.now_fn()
             auths = active_lists_by_date(
                 self.db, employee_id, period.start_date, period.end_exclusive - timedelta(days=1))
+            disabled_days = inactive_workdays(self.db, employee_id, period.start_date,
+                                             period.end_exclusive - timedelta(days=1))
             while day < period.end_exclusive:
                 parameters,revision=self.repository.parameters_on(day)
                 if revision: revisions.append(revision)
@@ -156,7 +161,11 @@ class AttendanceService:
                 else:
                     coverage_flag = False
                 result = evaluate_day(
-                    employee_id, day, schedule, parameters, by_day.get(day, ()), coverage_flag, now)
+                    employee_id, day, schedule, parameters,
+                    () if day in disabled_days else by_day.get(day, ()), coverage_flag, now,
+                    ordered_marks=self.ordered_marks,
+                    authorized_intervals=tuple((row.authorized_from, row.authorized_to)
+                                               for row in auths.get(day, ())))
                 if coverage_flag is False and devices:
                     requirements = ('biometric_coverage',)
                 else:
@@ -168,8 +177,10 @@ class AttendanceService:
                     # El RAW se conserva completo: la marca desactivada sigue
                     # visible, aunque no participa del calculo del dia.
                     'original_records':tuple(all_by_day.get(day,())),
-                    'excluded_record_ids':tuple(excluded_by_day.get(day,()))})
-                result=apply_exit_authorizations(result,auths.get(day))
+                    'workday_marks_active': day not in disabled_days,
+                    'excluded_record_ids': tuple(mark.record_id for mark in all_by_day.get(day, ()))
+                    if day in disabled_days else tuple(excluded_by_day.get(day,()))})
+                result=apply_exit_authorizations(result,auths.get(day), ordered_marks=self.ordered_marks)
                 result=apply_mark_justifications(result,mark_justifications.get(day))
                 pending.extend(all_issues)
                 days.append(result)
@@ -220,16 +231,20 @@ class AttendanceService:
                 if prior and prior.cross_day:
                     last = prior.events[-1]
                     boundary = last.window_end
+                    if self.ordered_marks:
+                        boundary = datetime.combine(current + timedelta(days=1), time.min)
                     if following and following.events:
-                        first = following.events[0].expected_at
-                        midpoint = last.expected_at + max(first - last.expected_at, timedelta()) / 2
-                        boundary = min(boundary, midpoint, first)
+                        first = following.events[0]
+                        midpoint = last.expected_at + max(first.expected_at - last.expected_at, timedelta()) / 2
+                        next_cutoff = (max(last.expected_at, first.window_start)
+                                       if self.ordered_marks else first.expected_at)
+                        boundary = min(boundary, midpoint, next_cutoff)
                     boundary = max(boundary, datetime.combine(current, time.min))
                 boundaries.append(boundary)
         else:
             boundaries = None
         query_period = period
-        if boundaries and boundaries[-1].time() != time.min:
+        if boundaries and boundaries[-1] > datetime.combine(period.end_exclusive, time.min):
             query_period = EvaluationPeriod(start_date=start, end_exclusive=period.end_exclusive + timedelta(days=1))
         all_marks = self.repository.records(employee_id, query_period, document)
         def workday(record):
@@ -255,7 +270,9 @@ class AttendanceService:
             employee_id, start, query_period.end_exclusive - timedelta(days=1), document)
         today = self.today_fn()
         now = self.now_fn()
-        auths = active_lists_by_date(self.db, employee_id, start, end)
+        auth_end = query_period.end_exclusive - timedelta(days=1) if self.ordered_marks else end
+        auths = active_lists_by_date(self.db, employee_id, start, auth_end)
+        disabled_days = inactive_workdays(self.db, employee_id, start, end)
         days = []
         pending = {}
         for day in dates:
@@ -286,12 +303,21 @@ class AttendanceService:
             decisions = reviews.get(day, {})
             original = all_by_day.get(day, ())
             active = tuple(mark for mark in original
-                           if decisions.get(mark.record_id) != 'inactive'
+                           if day not in disabled_days and decisions.get(mark.record_id) != 'inactive'
                            and (mark.record_id in decisions or mark.record_id not in inactive))
             used = {mark.record_id for mark in active}
+            day_authorizations = auths.get(day, ())
+            if self.ordered_marks and schedule and schedule.cross_day:
+                following = auths.get(day + timedelta(days=1), ())
+                last_expected = schedule.events[-1].expected_at
+                day_authorizations = list({row.id: row for row in (
+                    *day_authorizations, *(row for row in following if row.authorized_from <= last_expected)
+                )}.values())
             result = evaluate_day(
                 employee_id, day, schedule, values, active, coverage_flag, now,
-                allow_span=boundaries is not None, manual=decisions)
+                allow_span=boundaries is not None, manual=decisions, ordered_marks=self.ordered_marks,
+                authorized_intervals=tuple((row.authorized_from, row.authorized_to)
+                                           for row in day_authorizations))
             requirements = (
                 ('biometric_coverage',) if coverage_flag is False and devices else ())
             all_issues = tuple(dict.fromkeys((*result.pending_configuration, *issues, *requirements)))
@@ -303,9 +329,10 @@ class AttendanceService:
                 # visible, aunque no participa del calculo del dia.
                 'original_records': tuple(original),
                 'manual_decisions': decisions,
+                'workday_marks_active': day not in disabled_days,
                 'excluded_record_ids': tuple(mark.record_id for mark in original if mark.record_id not in used)})
             days.append(apply_mark_justifications(
-                apply_exit_authorizations(result, auths.get(day)),
+                apply_exit_authorizations(result, day_authorizations, ordered_marks=self.ordered_marks),
                 mark_justifications.get(day)))
         working = [day.schedule for day in days if day.schedule and day.schedule.events]
         single_shift = bool(working) and all(len(schedule.events) == 2 for schedule in working)

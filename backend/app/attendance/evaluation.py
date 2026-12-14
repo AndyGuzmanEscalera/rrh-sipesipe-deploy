@@ -26,6 +26,7 @@ Reglas de la version 2 (documentadas y aplicadas de forma uniforme):
    sus minutos de borde no se duplican en el total de ausencia.
 """
 from collections import Counter
+from bisect import bisect_left
 from itertools import combinations
 from datetime import datetime, timedelta
 
@@ -202,6 +203,73 @@ def select_principal_marks(units, events, *, allow_early_final=True):
             additional.extend([[mark] for mark in unit if mark.record_id != chosen_mark.record_id])
     return selected, additional
 
+
+def authorized_entry_anchor(entry, exit_at, intervals):
+    anchor = entry
+    for start, finish in sorted(intervals):
+        if start <= anchor < finish:
+            anchor = min(finish, exit_at)
+    return anchor
+
+
+def select_ordered_marks(units, events, pinned, *, allow_early_final, excused=()):
+    """Optimize coverage first, then temporal evidence, with strict chronology."""
+    marks = sorted((mark for unit in units for mark in unit), key=lambda mark: (
+        mark.timestamp, mark.record_id))
+    stamps = [mark.timestamp for mark in marks]
+    group = {mark.record_id: index for index, unit in enumerate(units) for mark in unit}
+    previous_group = {}
+    for index, mark in enumerate(marks):
+        previous_group.setdefault(group[mark.record_id], bisect_left(stamps, mark.timestamp))
+
+    # Each cell contains the best path through the previous events and the
+    # first N marks. This also leaves skipped marks available as evidence.
+    empty = ((0, 0, 0, 0), (), False)
+    previous = [empty] * (len(marks) + 1)
+    for event_index, event in enumerate(events):
+        pin = pinned.get(event.kind)
+        final = event_index == len(events) - 1
+        current = [None if pin else previous[0]]
+        for index, mark in enumerate(marks):
+            choices = [current[-1]]
+            if not pin:
+                choices.append(previous[index + 1])
+            stamp = mark.timestamp
+            delta = (stamp - event.expected_at).total_seconds()
+            available = event.window_start <= stamp <= event.window_end
+            if final and delta >= 0:
+                available = True  # caller has already partitioned the workday
+            if not final and not event.kind.is_entry and delta >= 0:
+                available = stamp < events[event_index + 1].expected_at
+            if final and delta < 0 and not allow_early_final:
+                available = False
+            if event.kind in excused:
+                available = False
+            if pin:
+                available = mark.record_id == pin.record_id
+            prior = previous[previous_group[group[mark.record_id]]]
+            if available and prior is not None:
+                score, path, ambiguous = prior
+                choices.append(((score[0] - 1,
+                                 score[1] + int(not event.kind.is_entry and delta < 0),
+                                 score[2] + (abs(delta) if final else 0),
+                                 score[3] + (abs(delta) if not final else 0)),
+                                (*path, (event.kind, mark)), ambiguous))
+            valid = [item for item in choices if item is not None]
+            best = min(valid, key=lambda item: item[0], default=None)
+            if best is not None:
+                score, path, ambiguous = best
+                best = (score, path, ambiguous or any(
+                    other_score == score and (other_path != path or other_ambiguous)
+                    for other_score, other_path, other_ambiguous in valid))
+            current.append(best)
+        previous = current
+    best = previous[-1]
+    selected = dict(best[1]) if best is not None else dict(pinned)
+    selected_ids = {mark.record_id for mark in selected.values()}
+    additional = [[mark for mark in unit if mark.record_id not in selected_ids] for unit in units]
+    return selected, additional, best[2] if best is not None else False
+
 def _expected_work_intervals(events):
     """Bloques de jornada esperada: (inicio, fin) de cada par de eventos."""
     intervals = []
@@ -261,7 +329,7 @@ def _absence_seconds(expected_intervals, presence_intervals):
 
 
 def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None, now=None,
-                 allow_span=False, manual=None):
+                 allow_span=False, manual=None, ordered_marks=False, authorized_intervals=()):
     marks = tuple(sorted(records, key=lambda mark: (mark.timestamp, mark.record_id)))
     if any(mark.funcionario_id != employee_id for mark in marks):
         raise ValueError("Records must belong to the evaluated employee")
@@ -288,6 +356,7 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
         return DailyEvaluation(**base, status=DayStatus.NO_DATA, reason="no_expected_work_session")
 
     events = schedule.events
+    assessment_events = {event.kind: event for event in events}
     expected = {event.kind: event for event in events}
     units = _units_and_duplicates(marks, events, parameters.duplicate_window)
     incidents: list[Incident] = []
@@ -304,8 +373,32 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
         automatic_units = tuple(unit for unit in automatic_units if unit)
     else:
         automatic_units = units
-    selected, additional = select_principal_marks(automatic_units, events, allow_early_final=not in_progress)
-    if pinned:
+    if ordered_marks:
+        assignment_events = []
+        excused = set()
+        for index, event in enumerate(events):
+            if event.kind.is_entry and index + 1 < len(events):
+                segment_exit = events[index + 1]
+                end = segment_exit.expected_at
+                anchor = authorized_entry_anchor(event.expected_at, end, authorized_intervals)
+                if anchor == end:
+                    excused.update((event.kind, segment_exit.kind))
+                if event.expected_at < anchor < end:
+                    event = event.model_copy(update={
+                        'expected_at': anchor,
+                        'window_start': event.expected_at,
+                        'window_end': max(event.window_end, end),
+                    })
+                    assessment_events[event.kind] = event
+            assignment_events.append(event)
+        selected, additional, ambiguous = select_ordered_marks(
+            units, assignment_events, pinned, allow_early_final=not in_progress, excused=excused)
+        if ambiguous:
+            incidents.append(_incident(IncidentType.MULTIPLE_MARKS, Severity.OBSERVATION,
+                "Hay alternativas de asignación con la misma evidencia temporal. Revise las marcaciones."))
+    else:
+        selected, additional = select_principal_marks(automatic_units, events, allow_early_final=not in_progress)
+    if pinned and not ordered_marks:
         selected = {kind: mark for kind, mark in selected.items()
                     if kind not in pinned and mark.record_id not in pinned_ids}
         selected.update(pinned)
@@ -350,8 +443,9 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
         mark = selected.get(event.kind)
         fields = {}
         if mark is not None:
-            fields = _event_metrics(event, mark, parameters)
-        assessments.append(EventAssessment(expected=event, record_id=mark.record_id if mark else None,
+            fields = _event_metrics(assessment_events[event.kind], mark, parameters)
+        assessed_event = event if mark else assessment_events[event.kind]
+        assessments.append(EventAssessment(expected=assessed_event, record_id=mark.record_id if mark else None,
             recorded_at=mark.timestamp if mark else None,
             candidate_record_ids=(mark.record_id,) if mark else (),
             association="ASSIGNED" if mark else ("PENDING" if in_progress else "MISSING"),
@@ -387,7 +481,7 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
         if mark is None or not event.kind.is_entry:
             continue
         tolerance = parameters.tolerance(event.kind)
-        deviation = _deviation_after(event.expected_at, mark.timestamp, tolerance)
+        deviation = _deviation_after(assessment_events[event.kind].expected_at, mark.timestamp, tolerance)
         if not deviation:
             continue
         late_seconds += deviation

@@ -2,6 +2,7 @@
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -30,6 +31,7 @@ class BulkExportInput(BaseModel):
     date_to: date
     contract_filters: list[str] = Field(default_factory=list, max_length=50)
     employees: list[ExportEmployeeInput] = Field(default_factory=list, max_length=5000)
+    output_format: Literal['pdf', 'zip'] = 'zip'
 
 
 def _storage_root() -> Path:
@@ -118,6 +120,7 @@ def enqueue_export(db, client, payload: BulkExportInput, actor_id: uuid.UUID) ->
         date_to=payload.date_to,
         contract_filters=list(payload.contract_filters),
         employee_plan=plan,
+        output_format=payload.output_format,
         total_employees=len(plan),
         created_by_user_id_external=actor_id,
         expires_at=datetime.now(timezone.utc) + retention,
@@ -171,6 +174,8 @@ def get_export_job(db, job_id: uuid.UUID, actor_id: uuid.UUID | None = None):
 def job_output(job: BulkExportJob) -> dict:
     return {
         'id': str(job.id),
+        'output_format': job.output_format or 'zip',
+        'filename': export_filename(job),
         'status': ('expired' if job.status == 'completed' and job.expires_at
                    and job.expires_at <= datetime.now(timezone.utc) else job.status),
         'date_from': job.date_from.isoformat(),
@@ -189,6 +194,19 @@ def job_output(job: BulkExportJob) -> dict:
         'finished_at': job.finished_at.isoformat() if job.finished_at else None,
         'expires_at': job.expires_at.isoformat() if job.expires_at else None,
     }
+
+
+def export_filename(job: BulkExportJob) -> str:
+    if job.output_format != 'pdf':
+        return f'asistencia_{job.id}.zip'
+    start, end = job.date_from, job.date_to
+    if start.day == 1 and start.month == end.month and start.year == end.year:
+        from calendar import monthrange
+        if end.day == monthrange(end.year, end.month)[1]:
+            months = ('Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+                      'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre')
+            return f'Asistencia_{months[start.month - 1]}_{start.year}.pdf'
+    return f'Asistencia_{start.isoformat()}_{end.isoformat()}.pdf'
 
 
 def zip_file_for_job(db, job_id: uuid.UUID, actor_id: uuid.UUID) -> Path:

@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from app.attendance.evaluation_models import DayStatus, IncidentType, Severity
 from app.attendance.exit_auth_reasons import reason_label
 from app.attendance.models import (
-    BulkExportJob, ExitAuthorization, MarkJustification, SpecialSchedule,
+    BulkExportJob, ExitAuthorization, MarkJustification, SpecialSchedule, WorkdayActivationAudit,
 )
 from app.biometric.models import Sync
 from app.biometric.storage import sync_output
@@ -23,27 +23,27 @@ from app.reports.service import ReportService
 from app.shifts.employee_directory import active_shift_snapshot
 from app.shifts.models import Shift
 
-_CACHE: dict[tuple, tuple[float, dict]] = {}
+_CACHE: dict[tuple, tuple[float, int, dict]] = {}
 _CACHE_LOCK = Lock()
 _CACHE_TTL = 120.0
 MAX_RANGE_DAYS = 367
 
 
-def _cache_get(key):
+def _cache_get(key, activation_count):
     with _CACHE_LOCK:
         entry = _CACHE.get(key)
         if entry is None:
             return None
-        expires, payload = entry
-        if time.monotonic() > expires:
+        expires, cached_count, payload = entry
+        if time.monotonic() > expires or cached_count != activation_count:
             _CACHE.pop(key, None)
             return None
         return payload
 
 
-def _cache_set(key, payload):
+def _cache_set(key, activation_count, payload):
     with _CACHE_LOCK:
-        _CACHE[key] = (time.monotonic() + _CACHE_TTL, payload)
+        _CACHE[key] = (time.monotonic() + _CACHE_TTL, activation_count, payload)
 
 
 def _validate_range(date_from: date, date_to: date):
@@ -170,8 +170,10 @@ def _aggregate_attendance(client, db, employees, start: date, end: date):
 
 def build_overview(db, client, date_from: date, date_to: date, *, actor_id=None) -> dict:
     _validate_range(date_from, date_to)
+    activation_count = db.scalar(select(func.count()).select_from(WorkdayActivationAudit).where(
+        WorkdayActivationAudit.day.between(date_from, date_to)))
     cache_key = (str(actor_id), str(date_from), str(date_to))
-    cached = _cache_get(cache_key)
+    cached = _cache_get(cache_key, activation_count)
     if cached is not None:
         return cached
 
@@ -288,5 +290,5 @@ def build_overview(db, client, date_from: date, date_to: date, *, actor_id=None)
             'latest': sync_output(last_sync) if last_sync else None,
         },
     }
-    _cache_set(cache_key, payload)
+    _cache_set(cache_key, activation_count, payload)
     return payload

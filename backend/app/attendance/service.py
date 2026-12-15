@@ -180,7 +180,7 @@ class AttendanceService:
                     'workday_marks_active': day not in disabled_days,
                     'excluded_record_ids': tuple(mark.record_id for mark in all_by_day.get(day, ()))
                     if day in disabled_days else tuple(excluded_by_day.get(day,()))})
-                result=apply_exit_authorizations(result,auths.get(day), ordered_marks=self.ordered_marks)
+                result=apply_exit_authorizations(result,auths.get(day), authorization_aware=True)
                 result=apply_mark_justifications(result,mark_justifications.get(day))
                 pending.extend(all_issues)
                 days.append(result)
@@ -270,7 +270,7 @@ class AttendanceService:
             employee_id, start, query_period.end_exclusive - timedelta(days=1), document)
         today = self.today_fn()
         now = self.now_fn()
-        auth_end = query_period.end_exclusive - timedelta(days=1) if self.ordered_marks else end
+        auth_end = query_period.end_exclusive - timedelta(days=1)
         auths = active_lists_by_date(self.db, employee_id, start, auth_end)
         disabled_days = inactive_workdays(self.db, employee_id, start, end)
         days = []
@@ -307,7 +307,7 @@ class AttendanceService:
                            and (mark.record_id in decisions or mark.record_id not in inactive))
             used = {mark.record_id for mark in active}
             day_authorizations = auths.get(day, ())
-            if self.ordered_marks and schedule and schedule.cross_day:
+            if schedule and schedule.cross_day and schedule.events:
                 following = auths.get(day + timedelta(days=1), ())
                 last_expected = schedule.events[-1].expected_at
                 day_authorizations = list({row.id: row for row in (
@@ -332,7 +332,7 @@ class AttendanceService:
                 'workday_marks_active': day not in disabled_days,
                 'excluded_record_ids': tuple(mark.record_id for mark in original if mark.record_id not in used)})
             days.append(apply_mark_justifications(
-                apply_exit_authorizations(result, day_authorizations, ordered_marks=self.ordered_marks),
+                apply_exit_authorizations(result, day_authorizations, authorization_aware=True),
                 mark_justifications.get(day)))
         working = [day.schedule for day in days if day.schedule and day.schedule.events]
         single_shift = bool(working) and all(len(schedule.events) == 2 for schedule in working)

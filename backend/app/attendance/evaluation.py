@@ -111,7 +111,8 @@ def _units_and_duplicates(marks, events, window):
     return units
 
 
-def select_principal_marks(units, events, *, allow_early_final=True):
+def select_principal_marks(units, events, *, allow_early_final=True,
+                           authorized_returns=(), excused=()):
     """Asocia marcas sin convertir una entrada temprana en atraso.
 
     Para entradas se conserva la primera marca válida del evento. Las salidas
@@ -123,7 +124,7 @@ def select_principal_marks(units, events, *, allow_early_final=True):
     used = set()
     final_event = next((event for event in events if event.kind is EventKind.FINAL_EXIT), None)
 
-    if final_event is not None:
+    if final_event is not None and final_event.kind not in excused:
         after = [(index, mark) for index, unit in enumerate(units) for mark in unit
                  if final_event.window_start <= mark.timestamp <= final_event.window_end
                  and mark.timestamp >= final_event.expected_at]
@@ -148,7 +149,8 @@ def select_principal_marks(units, events, *, allow_early_final=True):
                   and (limit is None or unit[0].timestamp < limit)
                   and (not continuous or entry_event is None or
                        entry_event.window_start <= unit[0].timestamp <= entry_event.window_end)]
-    pending_events = [event for event in events if event.kind is not EventKind.FINAL_EXIT]
+    pending_events = [event for event in events
+                      if event.kind is not EventKind.FINAL_EXIT and event.kind not in excused]
     best = None
     for count in range(min(len(candidates), len(pending_events)), 0, -1):
         options = []
@@ -156,6 +158,10 @@ def select_principal_marks(units, events, *, allow_early_final=True):
             for candidate_indexes in combinations(range(len(candidates)), count):
                 pairs = [(pending_events[event_index], candidates[candidate_index][1])
                          for event_index, candidate_index in zip(event_indexes, candidate_indexes)]
+                if any(event.kind in authorized_returns
+                       and not event.window_start <= mark.timestamp <= event.window_end
+                       for event, mark in pairs):
+                    continue
                 distance = sum(abs((candidates[candidate_index][1].timestamp -
                                     pending_events[event_index].expected_at).total_seconds())
                                for event_index, candidate_index in zip(event_indexes, candidate_indexes))
@@ -177,7 +183,8 @@ def select_principal_marks(units, events, *, allow_early_final=True):
     # en atraso por una marca posterior más cercana al horario.  Ajustamos sólo
     # ese caso sin alterar salidas, retornos ni la selección de jornada.
     for event in pending_events:
-        if not event.kind.is_entry or event.kind not in selected:
+        if (not event.kind.is_entry or event.kind not in selected
+                or event.kind in authorized_returns):
             continue
         current = selected[event.kind]
         replacement = next(((index, unit[0]) for index, unit in enumerate(units)
@@ -373,31 +380,31 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
         automatic_units = tuple(unit for unit in automatic_units if unit)
     else:
         automatic_units = units
+    excused = set()
+    authorized_returns = set()
+    for entry, segment_exit in zip(events[::2], events[1::2]):
+        end = segment_exit.expected_at
+        anchor = authorized_entry_anchor(entry.expected_at, end, authorized_intervals)
+        if anchor == end:
+            excused.update((entry.kind, segment_exit.kind))
+        elif entry.expected_at < anchor:
+            authorized_returns.add(entry.kind)
+            assessment_events[entry.kind] = entry.model_copy(update={
+                'expected_at': anchor,
+                'window_start': entry.expected_at,
+                'window_end': max(anchor, end - timedelta(seconds=1)),
+            })
+    assignment_events = tuple(assessment_events.values())
     if ordered_marks:
-        assignment_events = []
-        excused = set()
-        for index, event in enumerate(events):
-            if event.kind.is_entry and index + 1 < len(events):
-                segment_exit = events[index + 1]
-                end = segment_exit.expected_at
-                anchor = authorized_entry_anchor(event.expected_at, end, authorized_intervals)
-                if anchor == end:
-                    excused.update((event.kind, segment_exit.kind))
-                if event.expected_at < anchor < end:
-                    event = event.model_copy(update={
-                        'expected_at': anchor,
-                        'window_start': event.expected_at,
-                        'window_end': max(event.window_end, end),
-                    })
-                    assessment_events[event.kind] = event
-            assignment_events.append(event)
         selected, additional, ambiguous = select_ordered_marks(
             units, assignment_events, pinned, allow_early_final=not in_progress, excused=excused)
         if ambiguous:
             incidents.append(_incident(IncidentType.MULTIPLE_MARKS, Severity.OBSERVATION,
                 "Hay alternativas de asignación con la misma evidencia temporal. Revise las marcaciones."))
     else:
-        selected, additional = select_principal_marks(automatic_units, events, allow_early_final=not in_progress)
+        selected, additional = select_principal_marks(
+            automatic_units, assignment_events, allow_early_final=not in_progress,
+            authorized_returns=authorized_returns, excused=excused)
     if pinned and not ordered_marks:
         selected = {kind: mark for kind, mark in selected.items()
                     if kind not in pinned and mark.record_id not in pinned_ids}

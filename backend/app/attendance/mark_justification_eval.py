@@ -2,9 +2,11 @@
 
 from datetime import datetime, time, timedelta
 
+from app.attendance.evaluation import _absence_seconds, _expected_work_intervals, _minutes
 from app.attendance.evaluation_models import (
-    DailyEvaluation, DayStatus, IncidentType, MarkJustificationSnapshot, Severity,
+    DailyEvaluation, DayStatus, EventKind, IncidentType, MarkJustificationSnapshot, Severity,
 )
+from app.attendance.exit_authorization_eval import _authorized_presence, _merge_intervals
 from app.attendance.models import MarkJustification as MarkJustificationRow
 
 
@@ -30,6 +32,34 @@ def _observation(row: MarkJustificationRow, clipped: tuple[datetime, datetime]) 
 
 def _event_in_interval(event, clipped_start, clipped_end) -> bool:
     return clipped_start <= event.expected_at <= clipped_end
+
+
+def _mark_presence_intervals(day: DailyEvaluation, events) -> list[tuple[datetime, datetime]]:
+    pairs = ((EventKind.MORNING_ENTRY, day.morning_entry, EventKind.MORNING_EXIT, day.morning_exit),)
+    if len(events) > 2:
+        pairs = (
+            (EventKind.MORNING_ENTRY, day.morning_entry, EventKind.MORNING_EXIT, day.morning_exit),
+            (EventKind.AFTERNOON_ENTRY, day.afternoon_entry, EventKind.FINAL_EXIT, day.final_exit),
+        )
+    intervals = []
+    for _entry_kind, entry_stamp, _exit_kind, exit_stamp in pairs:
+        if entry_stamp is not None and exit_stamp is not None:
+            intervals.append((entry_stamp, exit_stamp))
+    return intervals
+
+
+def _justified_absence_seconds(day: DailyEvaluation, ranges) -> int | None:
+    events = day.schedule.events if day.schedule else ()
+    expected_intervals = _expected_work_intervals(events)
+    if not expected_intervals:
+        return day.absence_seconds
+    presence = _mark_presence_intervals(day, events)
+    for _row, (clip_start, clip_end) in ranges:
+        presence.extend(_authorized_presence(clip_start, clip_end, expected_intervals))
+    presence = _merge_intervals(presence)
+    if not presence:
+        return sum(max(0, int((end - start).total_seconds())) for start, end in expected_intervals)
+    return _absence_seconds(expected_intervals, presence)
 
 
 def apply_mark_justifications(
@@ -76,6 +106,8 @@ def apply_mark_justifications(
                     break
         updated_events.append(assessment.model_copy(update={'biometric_justified': biometric_justified}))
 
+    absence_seconds = _justified_absence_seconds(day, ranges)
+
     filtered_incidents = []
     for incident in day.incidents:
         if incident.type is IncidentType.MISSING_MARK and incident.event_kind:
@@ -84,6 +116,9 @@ def apply_mark_justifications(
             if event is not None and any(
                     _event_in_interval(event, clip_start, clip_end)
                     for _, (clip_start, clip_end) in ranges):
+                continue
+        if incident.type is IncidentType.ABSENCE:
+            if absence_seconds is None or absence_seconds == 0:
                 continue
         filtered_incidents.append(incident)
 
@@ -116,6 +151,8 @@ def apply_mark_justifications(
         'status': status,
         'events': tuple(updated_events),
         'incidents': tuple(filtered_incidents),
+        'absence_seconds': absence_seconds if absence_seconds is not None else None,
+        'absence_minutes': _minutes(absence_seconds) if absence_seconds is not None else None,
         'mark_justifications': snapshots,
         'mark_justification_observation': ' | '.join(observations),
     })

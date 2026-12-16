@@ -2,6 +2,7 @@
 """Promote committed SOURCE/develop runtime, keeping the approved source unchanged."""
 import argparse
 import json
+import os
 from datetime import datetime,timezone
 from pathlib import Path,PurePosixPath
 import re
@@ -16,6 +17,24 @@ PATHS=['app','alembic','alembic.ini','requirements.txt','Dockerfile','.dockerign
 
 def git(source,*args):
     return subprocess.check_output(['git','-C',str(source),*args],stderr=subprocess.PIPE)
+
+
+def normalize_backend_runtime_permissions(backend: Path) -> None:
+    """Promoted trees must be group/world-readable on POSIX regardless of host umask."""
+    if os.name != 'posix':
+        return
+    for relative in ('app', 'alembic'):
+        root = backend / relative
+        if not root.exists():
+            continue
+        for path in sorted(root.rglob('*'), key=lambda item: len(item.parts), reverse=True):
+            if path.is_symlink():
+                continue
+            path.chmod(0o755 if path.is_dir() else 0o644)
+    for name in ('alembic.ini', 'requirements.txt', 'Dockerfile', '.dockerignore'):
+        path = backend / name
+        if path.is_file() and not path.is_symlink():
+            path.chmod(0o644)
 
 
 def apply_deploy_overlays(files):
@@ -76,6 +95,9 @@ def prepare(source,expected,validate_only=False,*,exact_runtime=False):
         assert not target.is_symlink() and not target.is_junction()
         target.parent.mkdir(parents=True,exist_ok=True)
         target.write_bytes(data)
+        if os.name == 'posix' and target.is_file():
+            target.chmod(0o644)
+    normalize_backend_runtime_permissions(ROOT / 'backend')
     manifest=dict(release='qa-'+sha[:12],source_sha=sha,source_branch='develop',
         build_date=datetime.now(timezone.utc).isoformat(),status='prepared',
         notes='Base runtime from '+SOURCE_REPO+('; exact committed runtime' if exact_runtime else '; QA overlay applied if present')+'; local validation required; no server deployment.')

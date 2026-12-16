@@ -105,6 +105,11 @@ Antes de producción: ejecutar UAT en QA con `.env` `ATTENDANCE_ORDERED_MARKS=tr
 (api + export-worker) tras comparar JSON legacy/ordered (`scripts/closure_algorithm_diff.py`
 en SOURCE). No desplegar a producción sin firma RH.
 
+**Permisos runtime:** si `prepare_deploy` corrió con umask restrictivo, archivos `600`
+impedían arrancar servicios como `rrhh`. El `Dockerfile` aplica `chown`/`chmod a+rX`;
+`prepare_deploy` normaliza `644`/`755` en `backend/`. Tras actualizar deploy, reconstruir
+imagen (`deploy.sh`); no tocar permisos de `.env` ni volúmenes Postgres.
+
 ```bash
 git switch main && git fetch origin main && git merge --ff-only origin/main
 bash scripts/preflight.sh

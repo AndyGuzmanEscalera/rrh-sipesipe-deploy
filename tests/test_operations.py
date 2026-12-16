@@ -1,6 +1,8 @@
 import importlib.util
 import json
 import os
+import shutil
+import stat
 from pathlib import Path
 import re
 import subprocess
@@ -181,6 +183,62 @@ class PromotionTests(unittest.TestCase):
         promote.prepare(self.source,self.sha)
         self.assertEqual((self.target/'backend/app/core/config.py').read_text(),'value=2\n')
         self.assertEqual(self.git('show','HEAD:app/core/config.py'),'value=1\n')
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permission normalization')
+    def test_promotion_normalizes_private_file_modes(self):
+        promote.prepare(self.source, self.sha)
+        sample = list((self.target / 'backend/app').rglob('*.py'))[:5]
+        for path in sample:
+            path.chmod(0o600)
+        promote.normalize_backend_runtime_permissions(self.target / 'backend')
+        for path in sample:
+            mode = stat.S_IMODE(path.stat().st_mode)
+            self.assertEqual(mode, 0o644, path)
+
+
+def _docker_daemon_ready():
+    if not shutil.which('docker'):
+        return False
+    probe = subprocess.run(['docker', 'info'], capture_output=True, timeout=30)
+    return probe.returncode == 0
+
+
+class DockerRuntimePermissionTests(unittest.TestCase):
+    @unittest.skipUnless(_docker_daemon_ready(), 'docker daemon required')
+    def test_image_reads_mode_600_sources_and_entrypoints_import(self):
+        tag = 'rrhh-deploy-perm-regression:local'
+        with tempfile.TemporaryDirectory() as directory:
+            context = Path(directory) / 'ctx'
+            shutil.copytree(
+                ROOT / 'backend',
+                context,
+                ignore=shutil.ignore_patterns('__pycache__', '*.pyc'),
+            )
+            locked = list(context.rglob('*.py'))[:5]
+            self.assertGreaterEqual(len(locked), 5)
+            for path in locked:
+                path.chmod(0o600)
+            build = subprocess.run(
+                ['docker', 'build', '-t', tag, str(context)],
+                capture_output=True,
+                text=True,
+                timeout=900,
+            )
+            self.assertEqual(build.returncode, 0, build.stderr[-2000:])
+            checks = (
+                'import app.main',
+                'import app.biometric.worker',
+                'import app.exports.worker',
+            )
+            for statement in checks:
+                run = subprocess.run(
+                    ['docker', 'run', '--rm', '--user', '1000:1000', tag,
+                     'python', '-B', '-c', statement],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                self.assertEqual(run.returncode, 0, f'{statement}: {run.stderr}')
 
 
 if __name__=='__main__': unittest.main()

@@ -28,7 +28,9 @@ Reglas de la version 2 (documentadas y aplicadas de forma uniforme):
 from collections import Counter
 from bisect import bisect_left
 from itertools import combinations
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
+
+from app.attendance.evaluation_timing import evaluation_day_closed
 
 from app.attendance.evaluation_models import (
     CalendarDay, DailyEvaluation, DayStatus, EventAssessment, EventKind,
@@ -348,10 +350,100 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
         raise ValueError("Schedule belongs to another day")
     base = {"date": day, "original_records": marks, "schedule": schedule, "coverage": coverage}
     if not marks:
-        # Cero marcaciones nunca es ausencia ni observacion.
-        reason = "no_records_not_proof_of_absence" if coverage is not False else "outside_confirmed_coverage"
-        return DailyEvaluation(**base, status=DayStatus.NO_DATA, reason=reason,
-                               pending_configuration=() if coverage is not False else ("biometric_coverage",))
+        if (
+            schedule is not None
+            and parameters is not None
+            and schedule.events
+            and coverage is True
+            and now is not None
+        ):
+            today = now.date()
+            closed = evaluation_day_closed(day, schedule, today, now)
+            final_event = schedule.events[-1]
+            in_progress = bool(now < final_event.expected_at and day >= today)
+            if closed and not in_progress:
+                events = schedule.events
+                assessments = tuple(
+                    EventAssessment(
+                        expected=event,
+                        record_id=None,
+                        recorded_at=None,
+                        candidate_record_ids=(),
+                        association="MISSING",
+                        status="NORMAL",
+                        late_seconds=0,
+                        gross_early_exit_seconds=0,
+                        early_exit_seconds=0,
+                        exit_tolerance_policy_pending=False,
+                    )
+                    for event in events
+                )
+
+                def _missing_label(kind):
+                    return {
+                        EventKind.MORNING_ENTRY: "entrada",
+                        EventKind.MORNING_EXIT: "salida",
+                        EventKind.AFTERNOON_ENTRY: "retorno",
+                        EventKind.FINAL_EXIT: "salida final",
+                    }[kind]
+
+                incidents = [
+                    _incident(
+                        IncidentType.MISSING_MARK,
+                        Severity.ANOMALY,
+                        f"Falta marcación de {_missing_label(event.kind)}.",
+                        event=event.kind,
+                    )
+                    for event in events
+                ]
+                expected_intervals = _expected_work_intervals(events)
+                absence_seconds = sum(
+                    max(0, int((end - start).total_seconds()))
+                    for start, end in expected_intervals
+                )
+                if absence_seconds > 0:
+                    incidents.append(
+                        _incident(
+                            IncidentType.ABSENCE,
+                            Severity.ANOMALY,
+                            f"Ausencia en jornada laboral: {_minutes(absence_seconds)} min.",
+                            (),
+                            absence_seconds,
+                        )
+                    )
+                return DailyEvaluation(
+                    **base,
+                    status=DayStatus.ANOMALY,
+                    events=assessments,
+                    incidents=tuple(incidents),
+                    absence_seconds=absence_seconds or None,
+                    absence_minutes=_minutes(absence_seconds) if absence_seconds else None,
+                    late_seconds=0,
+                    late_minutes=0,
+                    gross_early_exit_seconds=0,
+                    gross_early_exit_minutes=0,
+                    early_exit_seconds=0,
+                    early_exit_minutes=0,
+                    overtime_seconds=0,
+                    overtime_minutes=0,
+                    additional_records=0,
+                    reconstruction_complete=False,
+                    reason=None,
+                    pending_configuration=(),
+                )
+        reason = (
+            "no_records_not_proof_of_absence"
+            if coverage is not False
+            else "outside_confirmed_coverage"
+        )
+        return DailyEvaluation(
+            **base,
+            status=DayStatus.NO_DATA,
+            reason=reason,
+            pending_configuration=()
+            if coverage is not False
+            else ("biometric_coverage",),
+        )
     if schedule is None:
         # Hay evidencia pero no se puede clasificar sin jornada confirmada.
         return DailyEvaluation(**base, status=DayStatus.ANOMALY, reason="missing_shift_assignment",

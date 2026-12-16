@@ -22,15 +22,7 @@ Future<List<int>> buildAttendancePdf(
 }) async {
   final employee = report.employee;
   final crest = pw.MemoryImage(crestBytes);
-  final days = report.days.where((day) {
-    final excluded = day.excludedRecordIds.toSet();
-    final hasActiveMarks =
-        day.records.any((mark) => !excluded.contains(mark.recordId));
-    final hasExitAuthorization =
-        day.exitAuthorizations.any((auth) => auth.isActive) ||
-            (day.justificationObservation?.trim().isNotEmpty ?? false);
-    return hasActiveMarks || hasExitAuthorization;
-  }).toList()
+  final days = report.days.toList()
     ..sort((a, b) => a.date.compareTo(b.date));
   final singleShift = report.singleShift;
   final institutionalRows = institutionalPeriodRows(

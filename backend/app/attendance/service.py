@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.errors import problem
 from app.attendance.repository import AttendanceRepository,employee_header
 from app.attendance.periods import period_for
+from app.attendance.day_detail import filter_detail_days
 from app.attendance.evaluation import evaluate_day, period_summary, calendar_days
 from app.attendance.evaluation_timing import evaluation_day_closed
 from app.core.identifiers import normalize_institutional_identifier, is_valid_institutional_identifier
@@ -188,15 +189,17 @@ class AttendanceService:
         unique_revisions={r.id:r for r in revisions}
         # A single top-level parameter snapshot cannot represent several revisions.
         top_parameters=effective_parameters(None,self.repository.parameters_on(period.start_date)[0]) if period and len(unique_revisions)==1 else None
-        report=IndividualReport(ready=bool(days) and not pending,employee=header,period=period,
+        today = self.today_fn()
+        detail = filter_detail_days(tuple(days), today)
+        report=IndividualReport(ready=bool(detail) and not pending,employee=header,period=period,
             period_confirmed=period is not None and 'confirmed_contract_period_semantics' not in pending,
             parameters=top_parameters,parameters_updated_at=next(iter(unique_revisions.values())).updated_at if len(unique_revisions)==1 else None,
             configured_shift_names=configured_shifts,
             shifts=tuple(ShiftHeader(id=key,name=name) for key,name in dict.fromkeys(
-                (d.schedule.shift_id,d.schedule.name) for d in days if d.schedule)),
-            biometric_coverage='confirmed' if days and all(d.coverage is True for d in days) else 'unknown',
-            pending_configuration=tuple(dict.fromkeys(pending)),days=tuple(days),calendar=calendar_days(days),
-            summary=period_summary(days) if days else None)
+                (d.schedule.shift_id,d.schedule.name) for d in detail if d.schedule)),
+            biometric_coverage='confirmed' if detail and all(d.coverage is True for d in detail) else 'unknown',
+            pending_configuration=tuple(dict.fromkeys(pending)),days=detail,calendar=calendar_days(detail),
+            summary=period_summary(detail) if detail else None)
         return report
 
     def report_range(self, employee_id, start, end, *, shift_id=None, employee=None):
@@ -334,14 +337,16 @@ class AttendanceService:
             days.append(apply_mark_justifications(
                 apply_exit_authorizations(result, day_authorizations, authorization_aware=True),
                 mark_justifications.get(day)))
-        working = [day.schedule for day in days if day.schedule and day.schedule.events]
+        today = self.today_fn()
+        detail = filter_detail_days(tuple(days), today)
+        working = [day.schedule for day in detail if day.schedule and day.schedule.events]
         single_shift = bool(working) and all(len(schedule.events) == 2 for schedule in working)
         return IndividualReport(ready=not pending, single_shift=single_shift, employee=header, period=period, period_confirmed=True,
             configured_shift_names=configured_shifts,
             shifts=tuple(ShiftHeader(id=key, name=name) for key, name in dict.fromkeys(
-                (day.schedule.shift_id, day.schedule.name) for day in days if day.schedule and day.schedule.events)),
-            biometric_coverage='confirmed' if all(day.coverage is True for day in days) else 'unknown',
-            pending_configuration=tuple(pending), days=tuple(days), calendar=calendar_days(days), summary=period_summary(days))
+                (day.schedule.shift_id, day.schedule.name) for day in detail if day.schedule and day.schedule.events)),
+            biometric_coverage='confirmed' if detail and all(day.coverage is True for day in detail) else 'unknown',
+            pending_configuration=tuple(pending), days=detail, calendar=calendar_days(detail), summary=period_summary(detail))
 
     def generate(self,contract_id,year,month):
         policy,period,pending=self.context(contract_id,year,month)

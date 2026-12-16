@@ -94,6 +94,27 @@ de aplicación hacia un release **validated** anterior compatible con `0011`
 python3 -B scripts/operations.py rollback --schema-compatible --ref <SHA_DEPLOY_VALIDADO_0011>
 ```
 
+## Release RRHH 1.0.26 — Cierre asistencia (`qa-570f811f59f6`)
+
+SOURCE SHA: `570f811f59f664eda1f0db1d8233daed21287d4a` (develop). Incluye detalle
+diario sin ocultar jornadas laborables, hotfix papeletas (`2146297` en historial) y
+documentación `ATTENDANCE_ORDERED_MARKS`. Alembic: `0013_export_format` si el
+servidor aún no la tiene.
+
+Antes de producción: ejecutar UAT en QA con `.env` `ATTENDANCE_ORDERED_MARKS=true`
+(api + export-worker) tras comparar JSON legacy/ordered (`scripts/closure_algorithm_diff.py`
+en SOURCE). No desplegar a producción sin firma RH.
+
+```bash
+git switch main && git fetch origin main && git merge --ff-only origin/main
+bash scripts/preflight.sh
+bash scripts/validate_release.sh
+bash scripts/deploy.sh
+bash scripts/healthcheck.sh
+```
+
+Frontend 1.0.26+1: publicar `build/web` en Cloudflare Pages (SHA en repo RRHH `main`).
+
 ## Release RRHH 1.0.20 — Dashboard (`qa-d088a7db507c`)
 
 SOURCE SHA: `d088a7db507c45709ebbbd749da210691219abee`. Head Alembic esperado:

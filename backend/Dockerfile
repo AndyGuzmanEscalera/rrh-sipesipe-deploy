@@ -14,6 +14,9 @@ COPY app ./app
 COPY --from=attendance-pdf /rrhh-attendance-pdf /usr/local/bin/rrhh-attendance-pdf
 COPY alembic ./alembic
 COPY alembic.ini .
+RUN chown -R rrhh:rrhh /app /usr/local/bin/rrhh-attendance-pdf \
+    && chmod -R a+rX /app \
+    && chmod a+rx /usr/local/bin/rrhh-attendance-pdf
 USER rrhh
 EXPOSE 8000
 CMD ["uvicorn","app.main:app","--host","0.0.0.0","--port","8000"]

@@ -1,7 +1,8 @@
 """Aplica hojas de salida sobre la evaluación diaria sin inventar marcaciones."""
 
 from app.attendance.evaluation import (
-    _absence_seconds, _expected_work_intervals, _minutes, authorized_entry_anchor,
+    _absence_seconds, _deviation_after, _expected_work_intervals, _minutes,
+    authorized_entry_anchor,
 )
 from app.attendance.evaluation_models import (
     DailyEvaluation, DayStatus, EventKind, ExitAuthorizationSnapshot,
@@ -12,6 +13,38 @@ from app.attendance.exit_authorizations import ExitAuthorization, format_observa
 
 def _event_covered(event, auth_start, auth_end) -> bool:
     return auth_start <= event.expected_at <= auth_end
+
+
+def _segment_anchor(entry_kind, events, auth_ranges):
+    for entry, exit_event in zip(events[::2], events[1::2]):
+        if entry.kind == entry_kind:
+            return authorized_entry_anchor(entry.expected_at, exit_event.expected_at, auth_ranges)
+    return None
+
+
+def _authorization_aware_late_seconds(day, events, event_by_kind, auth_ranges, returns_required):
+    """Recalcula atrasos con ancla de papeleta; no reutiliza tardíos contra horario original."""
+    parameters = day.parameters_snapshot
+    total = 0
+    for assessment in day.events:
+        if not assessment.expected.kind.is_entry or assessment.recorded_at is None:
+            continue
+        schedule_event = event_by_kind.get(assessment.expected.kind)
+        if schedule_event is None:
+            continue
+        covered = any(_event_covered(schedule_event, start, end) for start, end in auth_ranges)
+        tolerance = parameters.tolerance(assessment.expected.kind) if parameters else 0
+        if covered:
+            if schedule_event.kind not in returns_required:
+                continue
+            anchor = _segment_anchor(schedule_event.kind, events, auth_ranges)
+            if anchor is None or assessment.recorded_at <= anchor:
+                continue
+            total += _deviation_after(anchor, assessment.recorded_at, tolerance)
+            continue
+        expected_at = assessment.expected.expected_at
+        total += _deviation_after(expected_at, assessment.recorded_at, tolerance)
+    return total
 
 
 def _return_recorded_on_time(assessments, entry_kind, events, auth_ranges) -> bool:
@@ -162,33 +195,33 @@ def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization], *, authoriza
     if expected_intervals and presence_intervals:
         absence_seconds = _absence_seconds(expected_intervals, presence_intervals)
         if authorization_aware:
-            # A gap already assessed as a late return is not also an absence.
             assessed_gaps = []
             for assessment in day.events:
-                if assessment.late_seconds and assessment.recorded_at:
-                    anchor = assessment.expected.expected_at
-                    for entry, exit_event in zip(events[::2], events[1::2]):
-                        if entry.kind == assessment.expected.kind:
-                            anchor = authorized_entry_anchor(anchor, exit_event.expected_at, auth_ranges)
+                if assessment.recorded_at is None or not assessment.expected.kind.is_entry:
+                    continue
+                schedule_event = event_by_kind.get(assessment.expected.kind)
+                if schedule_event is None:
+                    continue
+                if not any(_event_covered(schedule_event, start, end) for start, end in auth_ranges):
+                    continue
+                anchor = _segment_anchor(schedule_event.kind, events, auth_ranges)
+                if anchor is not None:
                     assessed_gaps.append((anchor, assessment.recorded_at))
             absence_seconds = _absence_seconds(
                 expected_intervals, _merge_intervals([*presence_intervals, *assessed_gaps]))
 
-    late_seconds = 0
+    if authorization_aware:
+        late_seconds = _authorization_aware_late_seconds(
+            day, events, event_by_kind, auth_ranges, returns_required)
+    else:
+        late_seconds = 0
+        for assessment in day.events:
+            if not covered_by_any(assessment.expected):
+                late_seconds += assessment.late_seconds or 0
     early_seconds = 0
     for assessment in day.events:
-        covered = covered_by_any(assessment.expected)
-        if covered:
-            if (authorization_aware and assessment.expected.kind in returns_required
-                    and assessment.recorded_at is not None):
-                anchor = assessment.expected.expected_at
-                for entry, exit_event in zip(events[::2], events[1::2]):
-                    if entry.kind == assessment.expected.kind:
-                        anchor = authorized_entry_anchor(anchor, exit_event.expected_at, auth_ranges)
-                if assessment.recorded_at > anchor:
-                    late_seconds += assessment.late_seconds or 0
+        if covered_by_any(assessment.expected):
             continue
-        late_seconds += assessment.late_seconds or 0
         early_seconds += assessment.early_exit_seconds or 0
 
     severities = {incident.severity for incident in filtered_incidents}

@@ -29,9 +29,8 @@ class Settings(BaseSettings):
     worker_poll_seconds: float = Field(default=5, ge=1)
     export_storage_dir: str = 'data/exports'
     export_retention_hours: int = Field(default=48, ge=1, le=168)
-    # Env: ATTENDANCE_ORDERED_MARKS. False conserva el selector legado en desarrollo.
-    # Producción: true tras pruebas de aceptación (ver docs/PRODUCCION_1.0.26.md).
-    attendance_ordered_marks: bool = False
+    # Env: ATTENDANCE_ORDERED_MARKS. True = motor vigente (producción). False = legado contingencia.
+    attendance_ordered_marks: bool = True
 
     @model_validator(mode='after')
     def secure_cookie(self):

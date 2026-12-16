@@ -94,11 +94,11 @@ de aplicación hacia un release **validated** anterior compatible con `0011`
 python3 -B scripts/operations.py rollback --schema-compatible --ref <SHA_DEPLOY_VALIDADO_0011>
 ```
 
-## Release RRHH 1.0.27 — Presentación lun–vie + papeletas (`qa-4276f249d4fe`)
+## Release RRHH 1.0.27 — Motor ordenado + papeletas (`qa-9b43a0203807`)
 
-SOURCE SHA: `4276f249d4fe2abe830f47cef081cefe68f49b34`. Fines de semana excluidos solo en
-presentación (`day_detail`); **no** backfill SQL ni cambios en turnos/horarios. Incluye fix
-papeletas P0 (`05a074c` en cadena). Imagen con permisos Docker (`chown`/`chmod` en Dockerfile).
+SOURCE SHA: `9b43a0203807fc41a5d8c2d65e49799d2464bcbb`. `ATTENDANCE_ORDERED_MARKS=true` por defecto;
+recálculo de atrasos con ancla de papeleta (caso 07/12/2026 → 0 min). Presentación lun–vie sin
+backfill SQL. Ver `docs/SERVITHOR_RELEASE_1.0.27.md` en SOURCE.
 
 ```bash
 git switch main && git fetch origin main && git merge --ff-only origin/main

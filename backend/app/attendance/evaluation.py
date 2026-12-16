@@ -543,7 +543,7 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
         fields = {}
         if mark is not None:
             fields = _event_metrics(assessment_events[event.kind], mark, parameters)
-        assessed_event = event if mark else assessment_events[event.kind]
+        assessed_event = assessment_events[event.kind]
         assessments.append(EventAssessment(expected=assessed_event, record_id=mark.record_id if mark else None,
             recorded_at=mark.timestamp if mark else None,
             candidate_record_ids=(mark.record_id,) if mark else (),

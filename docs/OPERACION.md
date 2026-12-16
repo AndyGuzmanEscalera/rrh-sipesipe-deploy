@@ -94,18 +94,11 @@ de aplicación hacia un release **validated** anterior compatible con `0011`
 python3 -B scripts/operations.py rollback --schema-compatible --ref <SHA_DEPLOY_VALIDADO_0011>
 ```
 
-## Release RRHH 1.0.27 — Días laborables (`qa-ce75c3595a29`)
+## Release RRHH 1.0.27 — Presentación lun–vie + papeletas (`qa-4276f249d4fe`)
 
-SOURCE SHA: `ce75c3595a29c0b668251e821c87c85241358442`. Excluye sábados/domingos sin
-`working_weekdays` ni calendario; requiere backfill SQL en turnos legacy antes del cierre.
-
-```bash
-psql ... -f backend/../scripts/sql/backfill_working_weekdays.sql
-```
-
-(El script vive en SOURCE `scripts/sql/`; copiar al servidor o ejecutar desde checkout API.)
-
-Mantener commit deploy `4d0ac6d` (permisos Docker) al reconstruir imagen.
+SOURCE SHA: `4276f249d4fe2abe830f47cef081cefe68f49b34`. Fines de semana excluidos solo en
+presentación (`day_detail`); **no** backfill SQL ni cambios en turnos/horarios. Incluye fix
+papeletas P0 (`05a074c` en cadena). Imagen con permisos Docker (`chown`/`chmod` en Dockerfile).
 
 ```bash
 git switch main && git fetch origin main && git merge --ff-only origin/main

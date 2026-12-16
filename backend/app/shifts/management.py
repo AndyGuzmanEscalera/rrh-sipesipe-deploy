@@ -9,7 +9,6 @@ from app.attendance.evaluation_models import EventKind
 from app.core.clock import local_today
 from app.core.errors import problem
 from app.shifts.models import Assignment, AssignmentAudit, Segment, Shift, ShiftAudit
-from app.shifts.working_weekdays import persist_working_weekdays
 
 
 class ShiftBlock(BaseModel):
@@ -34,13 +33,6 @@ class ManagedShiftInput(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=500)
     blocks: list[ShiftBlock] = Field(min_length=1, max_length=2)
-    working_weekdays: list[int] = Field(min_length=1, max_length=7)
-
-    @model_validator(mode='after')
-    def weekdays(self):
-        if any(day < 1 or day > 7 for day in self.working_weekdays):
-            raise ValueError('working_weekdays must use ISO weekdays 1..7 (Monday=1).')
-        return self
 
     @model_validator(mode='after')
     def chronological(self):
@@ -114,7 +106,6 @@ def shift_catalog(db, query=None, active=None, shift_id=None):
                            schedule_effective_from=managed.valid_from if managed else shift.valid_from,
                            shift_type='split' if len(blocks) == 2 else 'single',
                            assigned_count=counts.get(shift.id, 0),
-                           working_weekdays=(shift.windows or {}).get('working_weekdays') or [],
                            blocks=[dict(entry_time=block.start_time.isoformat(timespec='minutes'),
                                         exit_time=block.end_time.isoformat(timespec='minutes'),
                                         starts_next_day=block.starts_next_day,
@@ -136,8 +127,7 @@ def save_shift(db, payload, actor_id, shift_id=None):
     today = local_today()
     if shift_id is None:
         effective = today
-        row = Shift(name=payload.name, description=payload.description, valid_from=effective,
-                    windows=persist_working_weekdays({}, payload.working_weekdays))
+        row = Shift(name=payload.name, description=payload.description, valid_from=effective, windows={})
         db.add(row)
         db.flush()
         before = None
@@ -159,7 +149,6 @@ def save_shift(db, payload, actor_id, shift_id=None):
         db.flush()
         row.name = payload.name
         row.description = payload.description
-        row.windows = persist_working_weekdays(row.windows or {}, payload.working_weekdays)
     roles = [(EventKind.MORNING_ENTRY, EventKind.FINAL_EXIT)] if len(payload.blocks) == 1 else [
         (EventKind.MORNING_ENTRY, EventKind.MORNING_EXIT),
         (EventKind.AFTERNOON_ENTRY, EventKind.FINAL_EXIT),

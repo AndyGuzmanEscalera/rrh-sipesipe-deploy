@@ -7,7 +7,6 @@ from app.core.clock import local_today
 from app.core.errors import problem
 from app.shifts.management import get_shift
 from app.shifts.models import Assignment, CalendarDay, Segment, Shift
-from app.shifts.working_weekdays import shift_applies_on_date
 
 
 def active_on(row, day):
@@ -19,10 +18,6 @@ def workday_event(day, kind, clock):
     return ExpectedEvent(kind=kind, expected_at=moment,
                          window_start=max(datetime.combine(day, time.min), moment - timedelta(hours=4)),
                          window_end=min(datetime.combine(day, time(23, 59, 59)), moment + timedelta(hours=4)))
-
-
-def _nonworking_schedule(day: date) -> tuple[DaySchedule, tuple[str, ...]]:
-    return (DaySchedule(day=day, shift_id='nonworking', name='Día no laborable confirmado'), ())
 
 
 class ShiftRepository:
@@ -56,21 +51,21 @@ class ShiftRepository:
         templates = {}
         configured: tuple[str, ...] = ()
         templates: dict = {}
-        shift_row = get_shift(self.db, resolved) if resolved is not None else None
         if resolved is not None:
             templates, configured = self.template_schedules(resolved, span)
         result = {}
         missing = ('employee_shift_source',)
         for day in span:
             entry = calendar.get(day)
-            if resolved is None:
+            if entry is not None and not entry.is_working:
+                result[day] = (
+                    DaySchedule(day=day, shift_id='nonworking', name='Día no laborable confirmado'),
+                    (),
+                )
+            elif resolved is None:
                 result[day] = None, missing
-            elif entry is not None and not entry.is_working:
-                result[day] = _nonworking_schedule(day)
-            elif shift_row is not None and shift_applies_on_date(shift_row, day, entry):
-                result[day] = templates[day]
             else:
-                result[day] = _nonworking_schedule(day)
+                result[day] = templates[day]
         return result, configured
 
     def schedule(self, employee_id, day):

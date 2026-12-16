@@ -1,9 +1,13 @@
-"""Visibilidad del detalle diario: jornadas laborables transcurridas y días con evidencia."""
+"""Presentación del detalle diario: lunes a viernes transcurridos (sin sáb/dom)."""
 from __future__ import annotations
 
 from datetime import date
 
 from app.attendance.evaluation_models import DailyEvaluation
+
+
+def is_weekend(day: date) -> bool:
+    return day.weekday() >= 5
 
 
 def is_scheduled_workday(day: DailyEvaluation) -> bool:
@@ -16,12 +20,12 @@ def is_scheduled_workday(day: DailyEvaluation) -> bool:
 
 
 def include_day_in_detail(day: DailyEvaluation, today: date) -> bool:
-    """Incluye jornadas laborables ya transcurridas y días con marcaciones reales."""
+    """Incluye lun–vie ya transcurridos; excluye fines de semana y fechas futuras."""
     if day.date > today:
         return False
-    if day.original_records:
-        return True
-    return is_scheduled_workday(day)
+    if is_weekend(day.date):
+        return False
+    return True
 
 
 def filter_detail_days(days: tuple[DailyEvaluation, ...], today: date):

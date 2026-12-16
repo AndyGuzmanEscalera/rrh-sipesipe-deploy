@@ -7,7 +7,12 @@ from app.attendance.evaluation_models import DailyEvaluation
 
 
 def is_scheduled_workday(day: DailyEvaluation) -> bool:
-    return day.schedule is not None and bool(day.schedule.events)
+    schedule = day.schedule
+    return (
+        schedule is not None
+        and schedule.shift_id != 'nonworking'
+        and bool(schedule.events)
+    )
 
 
 def include_day_in_detail(day: DailyEvaluation, today: date) -> bool:

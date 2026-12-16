@@ -1,8 +1,8 @@
 {
-  "release": "qa-570f811f59f6",
-  "source_sha": "570f811f59f664eda1f0db1d8233daed21287d4a",
+  "release": "qa-ce75c3595a29",
+  "source_sha": "ce75c3595a29c0b668251e821c87c85241358442",
   "source_branch": "develop",
-  "build_date": "2026-12-16T13:01:31.318476+00:00",
+  "build_date": "2026-12-16T16:03:41.445948+00:00",
   "status": "prepared",
-  "notes": "RRHH 1.0.26 cierre asistencia; incluye hotfix papeletas 2146297; ATTENDANCE_ORDERED_MARKS documentado; validación local requerida."
+  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; QA overlay applied if present; local validation required; no server deployment."
 }

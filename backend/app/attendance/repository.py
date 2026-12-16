@@ -179,7 +179,7 @@ class AttendanceRepository:
             )
         )
 
-        return tuple(
+        marks = tuple(
             RawMark(
                 record_id=r.record_id,
                 device_id=r.device_id,
@@ -195,6 +195,10 @@ class AttendanceRepository:
             )
             for r in rows
         )
+        from app.biometric.dedup import dedupe_report_rows
+
+        activations = self.record_activations([mark.record_id for mark in marks])
+        return dedupe_report_rows(marks, preserved_record_ids=frozenset(activations))
 
     def records_in_interval(self,employee_id,start,end,document_number=None):
         """RAW del CI dentro de un intervalo de horas (jornada de varios dias).
@@ -220,7 +224,7 @@ class AttendanceRepository:
             )
         )
 
-        return tuple(
+        marks = tuple(
             RawMark(
                 record_id=r.record_id,
                 device_id=r.device_id,
@@ -236,6 +240,10 @@ class AttendanceRepository:
             )
             for r in rows
         )
+        from app.biometric.dedup import dedupe_report_rows
+
+        activations = self.record_activations([mark.record_id for mark in marks])
+        return dedupe_report_rows(marks, preserved_record_ids=frozenset(activations))
 
     def coverage(self,employee_id,day,today,document_number=None):
         """Cobertura del dia segun las marcaciones del CI.

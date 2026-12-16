@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     export_retention_hours: int = Field(default=48, ge=1, le=168)
     # Env: ATTENDANCE_ORDERED_MARKS. True = motor vigente (producción). False = legado contingencia.
     attendance_ordered_marks: bool = True
+    # Env: BIOMETRIC_INGEST_FROZEN. Suspende import/sync/worker que inserta marcaciones.
+    biometric_ingest_frozen: bool = False
 
     @model_validator(mode='after')
     def secure_cookie(self):

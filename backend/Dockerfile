@@ -14,6 +14,7 @@ COPY app ./app
 COPY --from=attendance-pdf /rrhh-attendance-pdf /usr/local/bin/rrhh-attendance-pdf
 COPY alembic ./alembic
 COPY alembic.ini .
+COPY scripts ./scripts
 RUN chown -R rrhh:rrhh /app /usr/local/bin/rrhh-attendance-pdf \
     && chmod -R a+rX /app \
     && chmod a+rx /usr/local/bin/rrhh-attendance-pdf

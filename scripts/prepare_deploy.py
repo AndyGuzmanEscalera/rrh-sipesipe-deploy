@@ -12,7 +12,7 @@ import tempfile
 
 ROOT=Path(__file__).resolve().parents[1]
 SOURCE_REPO='https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api'
-PATHS=['app','alembic','alembic.ini','requirements.txt','Dockerfile','.dockerignore']
+PATHS=['app','alembic','alembic.ini','requirements.txt','Dockerfile','.dockerignore','scripts']
 
 
 def git(source,*args):

@@ -19,6 +19,9 @@ logger=logging.getLogger(__name__)
 
 
 def enqueue(db, device_id, start, end, actor_id=None, force=False):
+    from app.biometric.ingest_guard import assert_ingest_allowed
+
+    assert_ingest_allowed()
     SyncPlanner().plan(start,end,{},local_today(),force=force)
     ensure_device(db,device_id)
     job = Sync(device_id=device_id, origin='SOURCE_API', requested_from=start, requested_to=end,
@@ -36,6 +39,10 @@ def enqueue(db, device_id, start, end, actor_id=None, force=False):
 
 
 def run_once(factory=session_factory, bind=None, service_factory=BiometricService, today_fn=local_today):
+    from app.biometric.ingest_guard import ingest_frozen
+
+    if ingest_frozen():
+        return False
     device_id = get_settings().biometric_device_id
     with factory() as db:
         if db.scalar(select(Sync.id).where(Sync.device_id==device_id, Sync.origin=='SOURCE_API',
@@ -111,8 +118,10 @@ def run_once(factory=session_factory, bind=None, service_factory=BiometricServic
 
 
 def schedule_due(db, now=None):
+    from app.biometric.ingest_guard import ingest_frozen
+
     settings=get_settings()
-    if not settings.scheduler_enabled:
+    if not settings.scheduler_enabled or ingest_frozen():
         return None
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(local_timezone()).date()

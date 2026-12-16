@@ -88,6 +88,9 @@ def employee_photo(employee_id: uuid.UUID, actor=Depends(require_permission('rrh
 
 @router.post('/biometric/sync', status_code=202, response_model=Batch)
 def sync(payload:SyncInput,db=Depends(get_db),actor=Depends(require_permission('rrhh.manage'))):
+    from app.biometric.ingest_guard import assert_ingest_allowed
+
+    assert_ingest_allowed()
     if payload.force and 'rrhh.resync' not in actor.permissions and not {'ADMIN','SUPERADMIN'}.intersection(actor.roles):
         raise problem('permission_denied','Force resync requiere un administrador o rrhh.resync.',403)
     try:
@@ -164,6 +167,9 @@ def link(device_id:str,user_id:str,payload:LinkInput,db=Depends(get_db),actor=De
 @router.post('/biometric/import', response_model=ImportSummary)
 def import_records(payload:FileImport,db=Depends(get_db),actor=Depends(require_permission('rrhh.manage'))):
     """Receive the rows parsed by the TXT reader and persist one audited batch."""
+    from app.biometric.ingest_guard import assert_ingest_allowed
+
+    assert_ingest_allowed()
     if db.get(Device, payload.device_id) is None:
         if payload.device_id != get_settings().biometric_device_id:
             raise problem('device_not_found', 'Dispositivo no registrado.', 404)

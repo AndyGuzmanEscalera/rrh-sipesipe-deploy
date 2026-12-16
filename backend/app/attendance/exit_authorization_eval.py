@@ -14,6 +14,18 @@ def _event_covered(event, auth_start, auth_end) -> bool:
     return auth_start <= event.expected_at <= auth_end
 
 
+def _return_recorded_on_time(assessments, entry_kind, events, auth_ranges) -> bool:
+    for assessment in assessments:
+        if assessment.expected.kind != entry_kind or assessment.recorded_at is None:
+            continue
+        anchor = assessment.expected.expected_at
+        for entry, exit_event in zip(events[::2], events[1::2]):
+            if entry.kind == entry_kind:
+                anchor = authorized_entry_anchor(anchor, exit_event.expected_at, auth_ranges)
+        return assessment.recorded_at <= anchor
+    return False
+
+
 def _authorized_presence(auth_start, auth_end, expected_intervals):
     return [
         (max(ws, auth_start), min(we, auth_end))
@@ -113,10 +125,17 @@ def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization], *, authoriza
                 continue
         if incident.event_kind and incident.severity is not Severity.INFO:
             event = event_by_kind.get(incident.event_kind)
-            covered_types = ((IncidentType.EARLY_EXIT,) if authorization_aware
-                             else (IncidentType.LATE, IncidentType.EARLY_EXIT, IncidentType.LATE_RETURN))
-            if event is not None and incident.type in covered_types and covered_by_any(event):
-                continue
+            if event is not None and covered_by_any(event):
+                if incident.type is IncidentType.EARLY_EXIT:
+                    continue
+                if incident.type is IncidentType.LATE:
+                    if not authorization_aware:
+                        continue
+                    if (event.kind not in returns_required
+                            or _return_recorded_on_time(day.events, event.kind, events, auth_ranges)):
+                        continue
+                if incident.type is IncidentType.LATE_RETURN and not authorization_aware:
+                    continue
         if incident.type is IncidentType.ABSENCE:
             continue
         filtered_incidents.append(incident)
@@ -158,10 +177,18 @@ def _apply_all(day: DailyEvaluation, rows: list[ExitAuthorization], *, authoriza
     late_seconds = 0
     early_seconds = 0
     for assessment in day.events:
-        if authorization_aware or not covered_by_any(assessment.expected):
-            late_seconds += assessment.late_seconds or 0
-        if covered_by_any(assessment.expected):
+        covered = covered_by_any(assessment.expected)
+        if covered:
+            if (authorization_aware and assessment.expected.kind in returns_required
+                    and assessment.recorded_at is not None):
+                anchor = assessment.expected.expected_at
+                for entry, exit_event in zip(events[::2], events[1::2]):
+                    if entry.kind == assessment.expected.kind:
+                        anchor = authorized_entry_anchor(anchor, exit_event.expected_at, auth_ranges)
+                if assessment.recorded_at > anchor:
+                    late_seconds += assessment.late_seconds or 0
             continue
+        late_seconds += assessment.late_seconds or 0
         early_seconds += assessment.early_exit_seconds or 0
 
     severities = {incident.severity for incident in filtered_incidents}

@@ -161,12 +161,20 @@ class AttendanceService:
                     coverage_flag = None
                 else:
                     coverage_flag = False
+                day_authorizations = list(auths.get(day, ()) or ())
+                if schedule and schedule.cross_day and schedule.events:
+                    following = auths.get(day + timedelta(days=1), ())
+                    last_expected = schedule.events[-1].expected_at
+                    day_authorizations = list({row.id: row for row in (
+                        *day_authorizations,
+                        *(row for row in following if row.authorized_from <= last_expected),
+                    )}.values())
                 result = evaluate_day(
                     employee_id, day, schedule, parameters,
                     () if day in disabled_days else by_day.get(day, ()), coverage_flag, now,
                     ordered_marks=self.ordered_marks,
                     authorized_intervals=tuple((row.authorized_from, row.authorized_to)
-                                               for row in auths.get(day, ())))
+                                               for row in day_authorizations))
                 if coverage_flag is False and devices:
                     requirements = ('biometric_coverage',)
                 else:
@@ -181,7 +189,8 @@ class AttendanceService:
                     'workday_marks_active': day not in disabled_days,
                     'excluded_record_ids': tuple(mark.record_id for mark in all_by_day.get(day, ()))
                     if day in disabled_days else tuple(excluded_by_day.get(day,()))})
-                result=apply_exit_authorizations(result,auths.get(day), authorization_aware=True)
+                result=apply_exit_authorizations(
+                    result, day_authorizations, authorization_aware=True)
                 result=apply_mark_justifications(result,mark_justifications.get(day))
                 pending.extend(all_issues)
                 days.append(result)

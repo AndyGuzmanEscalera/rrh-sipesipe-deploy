@@ -23,7 +23,9 @@ if str(ROOT) not in sys.path:
 from sqlalchemy import func, select
 
 from app.attendance.models import RecordActivation
+from app.biometric.audit_queries import record_distribution
 from app.biometric.duplicate_groups import (
+    all_duplicate_groups,
     device_unlinked_groups,
     employee_groups,
     merge_groups,
@@ -67,22 +69,7 @@ def build_report(session):
     inactive = session.scalar(
         select(func.count()).select_from(RecordActivation).where(RecordActivation.is_active.is_(False))
     ) or 0
-    by_origin = dict(session.execute(
-        select(Record.source, func.count()).group_by(Record.source)
-    ).all())
-    by_device = dict(session.execute(
-        select(Record.device_id, func.count()).group_by(Record.device_id)
-    ).all())
-    by_month = dict(session.execute(
-        select(func.to_char(Record.timestamp, 'YYYY-MM'), func.count()).group_by(
-            func.to_char(Record.timestamp, 'YYYY-MM')
-        )
-    ).all())
-    by_year = dict(session.execute(
-        select(func.to_char(Record.timestamp, 'YYYY'), func.count()).group_by(
-            func.to_char(Record.timestamp, 'YYYY')
-        )
-    ).all())
+    distribution = record_distribution(session)
     per_employee = Counter()
     per_device = Counter()
     per_origin_within_dup = Counter()
@@ -99,16 +86,15 @@ def build_report(session):
             'report_duplicate_groups': len(report_groups),
             'report_redundant_rows': sum(g.redundant_count for g in report_groups),
             'employee_duplicate_groups': len(employee),
+            'employee_redundant_rows': sum(g.redundant_count for g in employee),
             'unlinked_duplicate_groups': len(unlinked),
+            'unlinked_redundant_rows': sum(g.redundant_count for g in unlinked),
             'merged_components': len(merged),
             'activation_rows': activation_rows,
             'inactive_activation_rows': inactive,
         },
         'distribution': {
-            'by_origin': by_origin,
-            'by_device': by_device,
-            'by_month': dict(sorted(by_month.items())),
-            'by_year': dict(sorted(by_year.items())),
+            **distribution,
             'duplicate_redundant_by_ci': dict(per_employee.most_common()),
             'duplicate_rows_by_device': dict(per_device),
             'duplicate_rows_by_origin': dict(per_origin_within_dup),
@@ -158,15 +144,15 @@ def main():
         totals = report['totals']
         blocked = (
             totals['report_redundant_rows'] > 0
-            or totals['employee_duplicate_groups'] > 0
-            or totals['unlinked_duplicate_groups'] > 0
+            or totals.get('employee_redundant_rows', 0) > 0
+            or totals.get('unlinked_redundant_rows', 0) > 0
         )
         if blocked:
             print(
                 'BLOQUEADO: duplicados lógicos pendientes — '
                 f"CI+segundo={totals['report_redundant_rows']}, "
-                f"funcionario+segundo={totals['employee_duplicate_groups']}, "
-                f"dispositivo+usuario+segundo={totals['unlinked_duplicate_groups']}."
+                f"funcionario+segundo={totals.get('employee_redundant_rows', 0)}, "
+                f"dispositivo+usuario+segundo={totals.get('unlinked_redundant_rows', 0)}."
             )
             raise SystemExit(1)
         print('OK: no hay duplicados lógicos pendientes para migración 0014.')

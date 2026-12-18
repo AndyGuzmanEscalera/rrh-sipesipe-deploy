@@ -26,9 +26,8 @@ from sqlalchemy import delete, select, text, update
 from app.attendance.models import MarkReview, RecordActivation
 from app.biometric.duplicate_groups import (
     activation_by_record,
+    all_duplicate_groups,
     canonical_with_dependencies,
-    merge_groups,
-    report_side_groups,
 )
 from app.biometric.models import Record
 from app.db.session import session_factory
@@ -88,12 +87,13 @@ def _reassign_dependencies(session, canonical_id: str, redundant_ids: list[str])
         if touched:
             review.decisions = decisions
             changes['reviews_updated'] += 1
-    session.execute(delete(Record).where(Record.record_id.in_(tuple(redundant_ids))))
+    if redundant_ids:
+        session.execute(delete(Record).where(Record.record_id.in_(tuple(redundant_ids))))
     return changes
 
 
 def plan(session):
-    groups = merge_groups(report_side_groups(session))
+    groups = all_duplicate_groups(session)
     planned = []
     skipped = []
     for group in groups:
@@ -154,32 +154,34 @@ def main():
         except OSError as exc:
             raise SystemExit(f'No se puede escribir el manifiesto en {args.manifest}: {exc}') from exc
     with session_factory() as session:
-        if args.apply:
-            session.execute(text('SELECT pg_advisory_lock(94837201)'))
-        planned, skipped = plan(session)
-        result = {
-            'mode': 'dry_run' if dry_run else 'apply',
-            'generated_at': datetime.now(timezone.utc).isoformat(),
-            'groups_planned': len(planned),
-            'groups_skipped': len(skipped),
-            'rows_to_delete': sum(len(item['redundant_record_ids']) for item in planned),
-            'planned': planned,
-            'skipped': skipped,
-        }
-        if args.manifest:
-            _write_manifest(args.manifest, result)
-        if dry_run:
-            print(json.dumps({k: result[k] for k in ('mode', 'groups_planned', 'groups_skipped', 'rows_to_delete')}, indent=2))
-            for item in planned[:20]:
-                print(
-                    f"KEEP {item['canonical_record_id']} DELETE {len(item['redundant_record_ids'])} @ {item['timestamp']} CI {item['ci']}"
-                )
-            if len(planned) > 20:
-                print(f"... {len(planned) - 20} grupos adicionales")
-            if skipped:
-                print(f"Omitidos: {len(skipped)}")
-            return
+        locked = False
         try:
+            if args.apply:
+                session.execute(text('SELECT pg_advisory_lock(94837201)'))
+                locked = True
+            planned, skipped = plan(session)
+            result = {
+                'mode': 'dry_run' if dry_run else 'apply',
+                'generated_at': datetime.now(timezone.utc).isoformat(),
+                'groups_planned': len(planned),
+                'groups_skipped': len(skipped),
+                'rows_to_delete': sum(len(item['redundant_record_ids']) for item in planned),
+                'planned': planned,
+                'skipped': skipped,
+            }
+            if args.manifest:
+                _write_manifest(args.manifest, result)
+            if dry_run:
+                print(json.dumps({k: result[k] for k in ('mode', 'groups_planned', 'groups_skipped', 'rows_to_delete')}, indent=2))
+                for item in planned[:20]:
+                    print(
+                        f"KEEP {item['canonical_record_id']} DELETE {len(item['redundant_record_ids'])} @ {item['timestamp']} CI {item['ci']}"
+                    )
+                if len(planned) > 20:
+                    print(f"... {len(planned) - 20} grupos adicionales")
+                if skipped:
+                    print(f"Omitidos: {len(skipped)}")
+                return
             for item in planned:
                 _reassign_dependencies(session, item['canonical_record_id'], item['redundant_record_ids'])
             session.commit()
@@ -188,7 +190,7 @@ def main():
             session.rollback()
             raise
         finally:
-            if args.apply:
+            if locked:
                 session.execute(text('SELECT pg_advisory_unlock(94837201)'))
                 session.commit()
 

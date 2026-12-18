@@ -76,6 +76,8 @@ def reviews_touching(session: Session, record_ids: Iterable[str]) -> list[tuple[
     touched = []
     for review in session.scalars(select(MarkReview)):
         decisions = review.decisions or {}
+        if not isinstance(decisions, dict):
+            continue
         overlap = [rid for rid in decisions if rid in ids]
         if overlap:
             touched.append((review, overlap))
@@ -100,13 +102,25 @@ def canonical_with_dependencies(session: Session, group: DuplicateGroup) -> tupl
             values = {(review.decisions or {}).get(rid) for rid in overlap}
             if len(values) > 1:
                 return None, 'conflicting_mark_review'
-    for row in group.rows:
-        if row.record_id in activations and activations[row.record_id].is_active is False:
-            ranked = row
-            break
-        if row.record_id in activations:
-            ranked = row
+    excluded_rows = [
+        row for row in group.rows
+        if (act := activations.get(row.record_id)) is not None and act.is_active is False
+    ]
+    if excluded_rows:
+        ranked = excluded_rows[0]
+        for row in excluded_rows[1:]:
+            ranked = canonical_record_preference(ranked, row)
+    elif activations:
+        activated = [row for row in group.rows if row.record_id in activations]
+        ranked = canonical_record_preference(activated[0], ranked)
+        for row in activated[1:]:
+            ranked = canonical_record_preference(ranked, row)
     return ranked, None
+
+
+def all_duplicate_groups(session: Session) -> list[DuplicateGroup]:
+    """Todos los criterios de duplicidad unificados para saneamiento seguro."""
+    return merge_groups(report_side_groups(session) + employee_groups(session) + device_unlinked_groups(session))
 
 
 def merge_groups(groups: list[DuplicateGroup]) -> list[DuplicateGroup]:

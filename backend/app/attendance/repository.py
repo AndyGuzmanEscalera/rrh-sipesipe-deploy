@@ -179,26 +179,13 @@ class AttendanceRepository:
             )
         )
 
-        marks = tuple(
-            RawMark(
-                record_id=r.record_id,
-                device_id=r.device_id,
-                user_id=r.biometric_user_id,
-                funcionario_id=employee_id,
-                timestamp=r.timestamp,
-                status=r.status_raw,
-                punch=r.punch_raw,
-                uid=r.uid_raw,
-                source=r.source,
-                source_file_name=r.source_file_name,
-                import_batch_id=r.import_batch_id
-            )
-            for r in rows
-        )
-        from app.biometric.dedup import dedupe_report_rows
+        record_tuple = tuple(rows)
+        activations = self.record_activations([r.record_id for r in record_tuple])
+        from app.biometric.effective_marks import effective_marks_for_records
 
-        activations = self.record_activations([mark.record_id for mark in marks])
-        return dedupe_report_rows(marks, activations=activations)
+        return effective_marks_for_records(
+            record_tuple, funcionario_id=employee_id, activations=activations,
+        )
 
     def records_in_interval(self,employee_id,start,end,document_number=None):
         """RAW del CI dentro de un intervalo de horas (jornada de varios dias).
@@ -224,26 +211,13 @@ class AttendanceRepository:
             )
         )
 
-        marks = tuple(
-            RawMark(
-                record_id=r.record_id,
-                device_id=r.device_id,
-                user_id=r.biometric_user_id,
-                funcionario_id=employee_id,
-                timestamp=r.timestamp,
-                status=r.status_raw,
-                punch=r.punch_raw,
-                uid=r.uid_raw,
-                source=r.source,
-                source_file_name=r.source_file_name,
-                import_batch_id=r.import_batch_id
-            )
-            for r in rows
-        )
-        from app.biometric.dedup import dedupe_report_rows
+        record_tuple = tuple(rows)
+        activations = self.record_activations([r.record_id for r in record_tuple])
+        from app.biometric.effective_marks import effective_marks_for_records
 
-        activations = self.record_activations([mark.record_id for mark in marks])
-        return dedupe_report_rows(marks, activations=activations)
+        return effective_marks_for_records(
+            record_tuple, funcionario_id=employee_id, activations=activations,
+        )
 
     def coverage(self,employee_id,day,today,document_number=None):
         """Cobertura del dia segun las marcaciones del CI.

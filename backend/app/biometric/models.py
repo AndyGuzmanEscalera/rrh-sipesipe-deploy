@@ -66,10 +66,6 @@ class Record(Base):
         Index('ix_records_device_date', 'device_id', 'date'),
         Index('ix_records_employee_timestamp', 'funcionario_id_external', 'timestamp'),
         Index('ix_records_import_batch', 'import_batch_id'),
-        Index('uq_biometric_records_employee_second', 'funcionario_id_external', 'timestamp',
-              unique=True, postgresql_where=text('funcionario_id_external IS NOT NULL')),
-        Index('uq_biometric_records_device_user_second', 'device_id', 'biometric_user_id', 'timestamp',
-              unique=True, postgresql_where=text('funcionario_id_external IS NULL')),
     )
 
 

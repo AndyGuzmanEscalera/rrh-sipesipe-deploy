@@ -1,4 +1,4 @@
-"""Identidad lógica de marcaciones biométricas (deduplicación global)."""
+"""Identidad lógica de marcaciones biométricas (deduplicación global, sin DELETE)."""
 from __future__ import annotations
 
 import uuid
@@ -8,9 +8,6 @@ from typing import TYPE_CHECKING, Mapping, Protocol
 
 if TYPE_CHECKING:
     from app.biometric.models import Record
-
-LINKED_INDEX = 'uq_biometric_records_employee_second'
-UNLINKED_INDEX = 'uq_biometric_records_device_user_second'
 
 
 class _ActivationView(Protocol):
@@ -37,8 +34,13 @@ def unlinked_logical_key(device_id: str, user_id: str, timestamp: datetime) -> t
 
 
 def report_logical_key(biometric_user_id: str, timestamp: datetime) -> tuple[str, datetime]:
-    """Criterio de lectura por CI (informes de asistencia)."""
+    """Criterio único de lectura/cálculo por CI (informes de asistencia)."""
     return normalize_biometric_user_id(biometric_user_id), normalize_mark_timestamp(timestamp)
+
+
+def ci_second_ingest_key(biometric_user_id: str, timestamp: datetime) -> tuple[str, datetime]:
+    """Clave de ingestión: misma persona (CI) + mismo segundo = una marcación lógica."""
+    return report_logical_key(biometric_user_id, timestamp)
 
 
 def canonical_record_preference(left: Record, right: Record) -> Record:
@@ -56,7 +58,8 @@ def canonical_record_preference(left: Record, right: Record) -> Record:
 def _mark_score(mark) -> tuple:
     source_rank = 1 if getattr(mark, 'source', None) == 'SOURCE_API' else 0
     linked = 1 if getattr(mark, 'funcionario_id', None) is not None else 0
-    return (source_rank, linked, mark.record_id)
+    synced = getattr(mark, 'synced_at', None) or getattr(mark, 'created_at', None)
+    return (source_rank, linked, synced or datetime.min, mark.record_id)
 
 
 def dedupe_report_rows(
@@ -64,12 +67,13 @@ def dedupe_report_rows(
     *,
     activations: Mapping[str, _ActivationView] | None = None,
 ) -> tuple:
-    """Colapsa duplicados lógicos sin alterar el cálculo ni ocultar exclusiones manuales.
+    """Una marcación efectiva por CI y segundo para cálculo; conserva exclusiones manuales.
 
     - Marcas **desactivadas** (``is_active is False``) se conservan todas para el detalle.
     - Entre el resto, solo **una** marca por segundo y CI entra al cálculo (incluso si
       hubiera varias con activación explícita activa).
-  """
+    - No reactiva una exclusión manual mediante otra fila duplicada del mismo segundo.
+    """
     activations = activations or {}
 
     def excluded_from_evaluation(mark) -> bool:

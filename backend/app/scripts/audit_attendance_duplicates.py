@@ -133,29 +133,25 @@ def main():
     parser.add_argument('--format', choices=('text', 'json', 'csv'), default='text')
     parser.add_argument('-o', '--output', type=Path, help='Archivo de salida (json o csv)')
     parser.add_argument(
-        '--check-migration-ready',
+        '--check-logical-only',
         action='store_true',
-        help='Sale con código 1 si aún hay duplicados que bloquearían la migración 0014',
+        help='Sale con código 0 si hay duplicados RAW (esperado): la dedup efectiva es en lectura/ingesta',
     )
     args = parser.parse_args()
     with session_factory() as session:
         report = build_report(session)
-    if args.check_migration_ready:
+    if args.check_logical_only:
         totals = report['totals']
-        blocked = (
-            totals['report_redundant_rows'] > 0
-            or totals.get('employee_redundant_rows', 0) > 0
-            or totals.get('unlinked_redundant_rows', 0) > 0
+        redundant = (
+            totals['report_redundant_rows']
+            + totals.get('employee_redundant_rows', 0)
+            + totals.get('unlinked_redundant_rows', 0)
         )
-        if blocked:
-            print(
-                'BLOQUEADO: duplicados lógicos pendientes — '
-                f"CI+segundo={totals['report_redundant_rows']}, "
-                f"funcionario+segundo={totals.get('employee_redundant_rows', 0)}, "
-                f"dispositivo+usuario+segundo={totals.get('unlinked_redundant_rows', 0)}."
-            )
-            raise SystemExit(1)
-        print('OK: no hay duplicados lógicos pendientes para migración 0014.')
+        print(
+            'Dedup lógica (sin DELETE): filas RAW redundantes='
+            f"{redundant}; efectivas estimadas={totals['records'] - redundant}. "
+            'El cálculo de asistencia colapsa por CI+segundo en lectura.'
+        )
     if args.format == 'json':
         payload = json.dumps(report, indent=2, ensure_ascii=False)
         if args.output:

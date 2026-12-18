@@ -277,5 +277,19 @@ def records(employee_id:uuid.UUID,start_date:date,end_date:date,limit:int=Query(
     checked_dates(start_date,end_date)
     condition=(Record.funcionario_id_external==employee_id,Record.date.between(start_date,end_date))
     total=db.scalar(select(func.count()).select_from(Record).where(*condition))
-    values=db.scalars(select(Record).where(*condition).order_by(Record.timestamp,Record.record_id).offset(offset).limit(limit))
-    return {'funcionario_id':employee_id,'total':total,'limit':limit,'offset':offset,'records':[record_output(r) for r in values]}
+    values=list(db.scalars(select(Record).where(*condition).order_by(Record.timestamp,Record.record_id).offset(offset).limit(limit)))
+    from app.attendance.repository import AttendanceRepository
+    from app.biometric.effective_marks import effective_record_ids
+
+    repo = AttendanceRepository(db)
+    activations = repo.record_activations([row.record_id for row in values])
+    effective = effective_record_ids(values, funcionario_id=employee_id, activations=activations)
+    shown = [row for row in values if row.record_id in effective]
+    return {
+        'funcionario_id': employee_id,
+        'total': total,
+        'effective_on_page': len(shown),
+        'limit': limit,
+        'offset': offset,
+        'records': [record_output(r) for r in shown],
+    }

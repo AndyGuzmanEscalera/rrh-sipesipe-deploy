@@ -31,6 +31,10 @@ from itertools import combinations
 from datetime import datetime, time, timedelta
 
 from app.attendance.evaluation_timing import evaluation_day_closed
+from app.attendance.mark_redundancy import (
+    drop_same_second_as_selected,
+    unit_is_same_second_cluster,
+)
 
 from app.attendance.evaluation_models import (
     CalendarDay, DailyEvaluation, DayStatus, EventAssessment, EventKind,
@@ -340,6 +344,9 @@ def _absence_seconds(expected_intervals, presence_intervals):
 def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None, now=None,
                  allow_span=False, manual=None, ordered_marks=False, authorized_intervals=()):
     marks = tuple(sorted(records, key=lambda mark: (mark.timestamp, mark.record_id)))
+    from app.biometric.dedup import dedupe_report_rows
+
+    assignment_marks = dedupe_report_rows(marks) if marks else marks
     if any(mark.funcionario_id != employee_id for mark in marks):
         raise ValueError("Records must belong to the evaluated employee")
     if not allow_span and any(mark.timestamp.date() != day for mark in marks):
@@ -457,14 +464,14 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
     events = schedule.events
     assessment_events = {event.kind: event for event in events}
     expected = {event.kind: event for event in events}
-    units = _units_and_duplicates(marks, events, parameters.duplicate_window)
+    units = _units_and_duplicates(assignment_marks, events, parameters.duplicate_window)
     incidents: list[Incident] = []
     suggestions: list[Suggestion] = []
 
     final_event = expected.get(EventKind.FINAL_EXIT)
     # La jornada sigue abierta si la hora local todavía no llega a la salida esperada.
     in_progress = bool(now is not None and final_event is not None and now < final_event.expected_at)
-    pinned = {manual[mark.record_id]: mark for mark in marks
+    pinned = {manual[mark.record_id]: mark for mark in assignment_marks
               if manual and manual.get(mark.record_id) in expected}
     if pinned:
         pinned_ids = {mark.record_id for mark in pinned.values()}
@@ -511,11 +518,13 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
                    for other in events[index + 1:]):
                 del selected[event.kind]
         selected_ids = {mark.record_id for mark in selected.values()}
-        additional = tuple(mark for mark in marks if mark.record_id not in selected_ids)
+        additional = tuple(mark for mark in assignment_marks if mark.record_id not in selected_ids)
     final_mark = selected.get(EventKind.FINAL_EXIT)
 
     for unit in units:
         if len(unit) > 1:
+            if unit_is_same_second_cluster(unit):
+                continue
             is_exit_cluster = (final_mark is not None and final_event is not None
                 and any(mark.record_id == final_mark.record_id for mark in unit)
                 and all(mark.timestamp >= final_event.expected_at
@@ -563,11 +572,18 @@ def evaluate_day(employee_id, day, schedule, parameters, records, coverage=None,
         incidents.append(_incident(IncidentType.MISSING_MARK, Severity.ANOMALY,
             f"Falta marcación de {_missing_label(event.kind)}.", event=event.kind))
 
-    # Marcaciones adicionales: se conservan y se informan, no invalidan el dia.
-    additional_marks = [mark for unit in additional for mark in unit]
+    # Marcaciones adicionales reales (sin duplicados lógicos del mismo segundo).
+    additional_marks = drop_same_second_as_selected(
+        [mark for unit in additional for mark in unit],
+        list(selected.values()),
+    )
     if additional_marks:
-        incidents.append(_incident(IncidentType.EXTRA_MARK, Severity.INFO,
-            "Marcación adicional conservada sin evento principal asignado.", additional_marks))
+        incidents.append(_incident(
+            IncidentType.EXTRA_MARK,
+            Severity.INFO,
+            "Marcación adicional",
+            additional_marks,
+        ))
     after_final = [mark for mark in additional_marks
                    if final_event is not None and mark.timestamp >= final_event.expected_at]
     if len(after_final) > 1:

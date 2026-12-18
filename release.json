@@ -1,8 +1,8 @@
 {
-  "release": "qa-42dd22070fe0",
-  "source_sha": "42dd22070fe01ac65e595df8c8f3cf57a34e7770",
+  "release": "qa-98d035fb8d37",
+  "source_sha": "98d035fb8d3797bf578a2446ea80a2e7ed9496b7",
   "source_branch": "develop",
-  "build_date": "2026-12-18T17:49:01.467816+00:00",
+  "build_date": "2026-12-18T18:04:34.942698+00:00",
   "status": "prepared",
   "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; QA overlay applied if present; local validation required; no server deployment."
 }

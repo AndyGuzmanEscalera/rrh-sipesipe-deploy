@@ -12,6 +12,7 @@ from app.attendance.repository import AttendanceRepository,employee_header
 from app.attendance.periods import period_for
 from app.attendance.day_detail import filter_detail_days
 from app.attendance.evaluation import evaluate_day, period_summary, calendar_days
+from app.attendance.coverage_pending import biometric_coverage_pending
 from app.attendance.evaluation_timing import evaluation_day_closed
 from app.core.identifiers import normalize_institutional_identifier, is_valid_institutional_identifier
 from app.attendance.exit_authorizations import active_lists_by_date
@@ -175,7 +176,14 @@ class AttendanceService:
                     ordered_marks=self.ordered_marks,
                     authorized_intervals=tuple((row.authorized_from, row.authorized_to)
                                                for row in day_authorizations))
-                if coverage_flag is False and devices:
+                day_marks = () if day in disabled_days else by_day.get(day, ())
+                if biometric_coverage_pending(
+                    coverage_flag=coverage_flag,
+                    devices=devices,
+                    closed=closed,
+                    result=result,
+                    has_marks=bool(day_marks),
+                ):
                     requirements = ('biometric_coverage',)
                 else:
                     requirements = ()
@@ -331,7 +339,16 @@ class AttendanceService:
                 authorized_intervals=tuple((row.authorized_from, row.authorized_to)
                                            for row in day_authorizations))
             requirements = (
-                ('biometric_coverage',) if coverage_flag is False and devices else ())
+                ('biometric_coverage',)
+                if biometric_coverage_pending(
+                    coverage_flag=coverage_flag,
+                    devices=devices,
+                    closed=closed,
+                    result=result,
+                    has_marks=bool(active),
+                )
+                else ()
+            )
             all_issues = tuple(dict.fromkeys((*result.pending_configuration, *issues, *requirements)))
             pending.update(dict.fromkeys(all_issues))
             result = result.model_copy(update={'pending_configuration': all_issues,

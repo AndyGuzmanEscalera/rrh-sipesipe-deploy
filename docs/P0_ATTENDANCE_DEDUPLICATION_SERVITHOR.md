@@ -1,6 +1,6 @@
 # P0 deduplicación — procedimiento SERVITHOR
 
-Release: **`qa-81cb99d49de5`** — API `81cb99d49de5fb72391564b7ee396eaa80b56372` (`develop`).
+Release: **`qa-a9950c3d874b`** — API `a9950c3d874b681f3e11fafeefcca4b675d2127a` (`develop`).
 
 **No ejecutar `validate_release.sh` ni `deploy.sh` antes de completar saneamiento y migración 0014.**  
 `validate_release.sh` exige Alembic en `head` y **arranca api/worker/export-worker**; `operations migrate` también migra y debe ejecutarse **después** del saneamiento.

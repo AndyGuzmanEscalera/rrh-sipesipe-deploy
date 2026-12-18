@@ -1,5 +1,7 @@
 # P0 deduplicación lógica — SERVITHOR
 
+Release: **`qa-42dd22070fe0`** — API `42dd22070fe01ac65e595df8c8f3cf57a34e7770` (`develop`).
+
 **Enfoque:** conservar todo el RAW histórico; colapsar duplicados en **ingesta** y **lectura**.  
 **No** ejecutar `deduplicate_attendance_marks --apply` (deshabilitado). **No** aplicar migración 0014 (retirada).
 

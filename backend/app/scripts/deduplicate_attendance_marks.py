@@ -31,7 +31,7 @@ from app.biometric.duplicate_groups import (
     report_side_groups,
 )
 from app.biometric.models import Record
-from app.db.session import get_engine, session_factory
+from app.db.session import session_factory
 
 
 def _backup_ok(path: Path | None) -> bool:
@@ -153,9 +153,7 @@ def main():
             args.manifest.unlink(missing_ok=True)
         except OSError as exc:
             raise SystemExit(f'No se puede escribir el manifiesto en {args.manifest}: {exc}') from exc
-    engine = get_engine()
-    session = session_factory(engine)()
-    try:
+    with session_factory() as session:
         if args.apply:
             session.execute(text('SELECT pg_advisory_lock(94837201)'))
         planned, skipped = plan(session)
@@ -190,10 +188,9 @@ def main():
             session.rollback()
             raise
         finally:
-            session.execute(text('SELECT pg_advisory_unlock(94837201)'))
-            session.commit()
-    finally:
-        session.close()
+            if args.apply:
+                session.execute(text('SELECT pg_advisory_unlock(94837201)'))
+                session.commit()
 
 
 if __name__ == '__main__':

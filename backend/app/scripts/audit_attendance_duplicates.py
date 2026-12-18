@@ -30,7 +30,7 @@ from app.biometric.duplicate_groups import (
     report_side_groups,
 )
 from app.biometric.models import Record
-from app.db.session import get_engine, session_factory
+from app.db.session import session_factory
 
 
 def _summarize_groups(groups):
@@ -152,12 +152,8 @@ def main():
         help='Sale con código 1 si aún hay duplicados que bloquearían la migración 0014',
     )
     args = parser.parse_args()
-    engine = get_engine()
-    session = session_factory(engine)()
-    try:
+    with session_factory() as session:
         report = build_report(session)
-    finally:
-        session.close()
     if args.check_migration_ready:
         totals = report['totals']
         blocked = (

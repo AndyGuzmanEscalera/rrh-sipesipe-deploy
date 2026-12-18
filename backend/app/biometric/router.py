@@ -174,7 +174,8 @@ def import_records(payload:FileImport,db=Depends(get_db),actor=Depends(require_p
         if payload.device_id != get_settings().biometric_device_id:
             raise problem('device_not_found', 'Dispositivo no registrado.', 404)
         ensure_device(db, payload.device_id)
-    valid, invalid = validate_rows(payload.records, payload.device_id)
+    valid, rejections = validate_rows(payload.records, payload.device_id)
+    invalid = len(rejections)
     dates = [value.timestamp.date() for value, _ in valid]
     batch = Sync(device_id=payload.device_id, origin='SOURCE_FILE', source_file_name=payload.source_file_name,
                  requested_from=min(dates, default=None), requested_to=max(dates, default=None),
@@ -199,10 +200,30 @@ def import_records(payload:FileImport,db=Depends(get_db),actor=Depends(require_p
             batch.error_message = 'El archivo no contiene marcaciones válidas.'
     batch.finished_at = datetime.now(timezone.utc)
     db.commit()
-    result = ImportSummary(batch_id=batch.id, device_id=batch.device_id, source=batch.origin, origin=batch.origin,
-                           source_file_name=batch.source_file_name, received_records=batch.records_received,
-                           new_records=batch.records_inserted, duplicate_records=batch.records_duplicated,
-                           error_records=batch.error_records, status=batch.status, error_message=batch.error_message)
+    from app.biometric.import_schemas import RejectedRow
+
+    result = ImportSummary(
+        batch_id=batch.id,
+        device_id=batch.device_id,
+        source=batch.origin,
+        origin=batch.origin,
+        source_file_name=batch.source_file_name,
+        received_records=batch.records_received,
+        new_records=batch.records_inserted,
+        duplicate_records=batch.records_duplicated,
+        error_records=batch.error_records,
+        status=batch.status,
+        error_message=batch.error_message,
+        rejected_rows=[
+            RejectedRow(
+                line_number=item.line_number,
+                reason=item.reason,
+                raw_line=item.raw_line,
+                user_id=item.user_id,
+            )
+            for item in rejections[:1000]
+        ],
+    )
     if batch.error_code == 'biometric_import_failed':
         error = problem(batch.error_code, batch.error_message, 500)
         error.detail['batch_id'] = str(batch.id)

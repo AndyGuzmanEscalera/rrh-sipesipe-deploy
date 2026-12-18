@@ -76,7 +76,8 @@ def run_once(factory=session_factory, bind=None, service_factory=BiometricServic
                     begin_attempt(db,db.get(Sync,job_id),interval)
                     db.commit()
                 rows=service.download(interval.start,interval.end)
-                valid, invalid = validate_rows(rows, device_id)
+                valid, rejections = validate_rows(rows, device_id)
+                invalid = len(rejections)
                 outside = sum(not interval.start <= record.timestamp.date() <= interval.end
                               for record, _ in valid)
                 with factory() as db:

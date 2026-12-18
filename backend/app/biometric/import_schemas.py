@@ -23,6 +23,13 @@ class FileImport(BaseModel):
         return self
 
 
+class RejectedRow(BaseModel):
+    line_number: int | None = None
+    reason: str
+    raw_line: str | None = None
+    user_id: str | None = None
+
+
 class ImportSummary(BaseModel):
     batch_id: uuid.UUID
     device_id: str
@@ -35,6 +42,7 @@ class ImportSummary(BaseModel):
     error_records: int
     status: Literal['completed', 'failed']
     error_message: str | None
+    rejected_rows: list[RejectedRow] = Field(default_factory=list)
 
 
 class Batch(BaseModel):

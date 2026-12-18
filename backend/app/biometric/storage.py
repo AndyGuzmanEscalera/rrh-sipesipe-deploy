@@ -1,18 +1,14 @@
 import json
-import re
 import uuid
 from datetime import datetime
 from types import SimpleNamespace
 from pydantic import ValidationError
 from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
-from app.attendance.schemas import NormalizedRecord
 from app.biometric.dedup import ci_second_ingest_key, normalize_biometric_user_id, normalize_mark_timestamp
+from app.biometric.ingest_validate import IngestRejection, _rejection_from_raw, normalize_record_payload
 from app.biometric.models import Device, EmployeeLink, Record
 from app.biometric.records import attendance_record
-
-
-_CLOCK_TIMESTAMP = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:\.0+)?')
 
 
 def ensure_device(db, device_id):
@@ -21,31 +17,29 @@ def ensure_device(db, device_id):
 
 
 def normalize_record(raw, device_id):
-    if not isinstance(raw, dict) or raw.get('device_id', device_id) != device_id:
-        raise ValueError('Invalid RAW record or device')
-    fields = {key: raw.get(key) for key in NormalizedRecord.model_fields}
-    stamp = fields['timestamp']
-    if not isinstance(stamp, str) or not _CLOCK_TIMESTAMP.fullmatch(stamp):
-        raise ValueError('Expected a timezone-free clock timestamp')
-    value = NormalizedRecord.model_validate(fields)
-    if not value.user_id.strip():
-        raise ValueError('Empty biometric identifier')
-    # JSONB rejects NUL and malformed Unicode. Detect them before inserting any rows.
-    serialized = json.dumps(raw, allow_nan=False, ensure_ascii=False)
+    value, enriched = normalize_record_payload(raw, device_id)
+    serialized = json.dumps(enriched, allow_nan=False, ensure_ascii=False)
     serialized.encode('utf-8')
     if r'\u0000' in serialized.replace('\\\\', ''):
-        raise ValueError('NUL is not supported in PostgreSQL RAW data')
-    return value, raw
+        raise ValueError('Carácter NUL no admitido en evidencia RAW.')
+    return value, enriched
 
 
-def validate_rows(rows, device_id):
-    valid, errors = [], 0
+def validate_rows(rows, device_id) -> tuple[list, list[IngestRejection]]:
+    valid: list = []
+    rejections: list[IngestRejection] = []
     for raw in rows:
         try:
             valid.append(normalize_record(raw, device_id))
-        except (ValidationError, ValueError, TypeError):
-            errors += 1
-    return valid, errors
+        except (ValidationError, ValueError, TypeError) as exc:
+            reason = str(exc)
+            if isinstance(exc, ValidationError):
+                reason = '; '.join(
+                    f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
+                    for error in exc.errors()
+                )
+            rejections.append(_rejection_from_raw(raw, reason))
+    return valid, rejections
 
 
 def persist_records(db, device_id, rows, source='SOURCE_API'):

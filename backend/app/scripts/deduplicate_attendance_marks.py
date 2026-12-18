@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,7 +35,30 @@ from app.db.session import get_engine, session_factory
 
 
 def _backup_ok(path: Path | None) -> bool:
-    return path is not None and path.is_file() and path.stat().st_size > 0
+    if path is None:
+        return False
+    resolved = path.expanduser().resolve()
+    if not resolved.is_file() or resolved.stat().st_size == 0:
+        return False
+    try:
+        subprocess.run(
+            ['pg_restore', '-l', str(resolved)],
+            capture_output=True,
+            check=True,
+            timeout=120,
+        )
+        return True
+    except FileNotFoundError:
+        with resolved.open('rb') as handle:
+            return handle.read(5) == b'PGDMP'
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError):
+        return False
+
+
+def _write_manifest(path: Path, payload: dict) -> None:
+    path = path.expanduser().resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
 
 
 def _reassign_dependencies(session, canonical_id: str, redundant_ids: list[str]) -> dict:
@@ -119,7 +143,16 @@ def main():
     if args.apply and not args.confirm:
         raise SystemExit('Use --apply junto con --confirm')
     if args.apply and not _backup_ok(args.backup_check):
-        raise SystemExit('Antes de --apply indique --backup-check con un pg_dump válido')
+        raise SystemExit(
+            'Antes de --apply indique --backup-check con una ruta visible en este contenedor '
+            '(montar /var/backups/municipal/rrhh_updates) y un pg_dump -Fc válido (pg_restore -l).'
+        )
+    if args.manifest:
+        try:
+            _write_manifest(args.manifest, {'probe': True})
+            args.manifest.unlink(missing_ok=True)
+        except OSError as exc:
+            raise SystemExit(f'No se puede escribir el manifiesto en {args.manifest}: {exc}') from exc
     engine = get_engine()
     session = session_factory(engine)()
     try:
@@ -136,7 +169,7 @@ def main():
             'skipped': skipped,
         }
         if args.manifest:
-            args.manifest.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding='utf-8')
+            _write_manifest(args.manifest, result)
         if dry_run:
             print(json.dumps({k: result[k] for k in ('mode', 'groups_planned', 'groups_skipped', 'rows_to_delete')}, indent=2))
             for item in planned[:20]:

@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Mapping, Protocol
 
 if TYPE_CHECKING:
     from app.biometric.models import Record
 
 LINKED_INDEX = 'uq_biometric_records_employee_second'
 UNLINKED_INDEX = 'uq_biometric_records_device_user_second'
+
+
+class _ActivationView(Protocol):
+    is_active: bool
 
 
 def normalize_mark_timestamp(value: datetime) -> datetime:
@@ -48,33 +53,41 @@ def canonical_record_preference(left: Record, right: Record) -> Record:
     return left if score(left) >= score(right) else right
 
 
-def dedupe_report_rows(rows: tuple, *, preserved_record_ids: frozenset[str] | None = None) -> tuple:
-    """Una marcación por segundo y CI, sin ocultar decisiones manuales (activaciones).
+def _mark_score(mark) -> tuple:
+    source_rank = 1 if getattr(mark, 'source', None) == 'SOURCE_API' else 0
+    linked = 1 if getattr(mark, 'funcionario_id', None) is not None else 0
+    return (source_rank, linked, mark.record_id)
 
-    Las marcas con fila en ``attendance_record_activations`` se conservan todas aunque
-    compartan segundo; solo se colapsan duplicados sin decisión registrada.
-    """
-    from collections import defaultdict
 
-    preserved_record_ids = preserved_record_ids or frozenset()
+def dedupe_report_rows(
+    rows: tuple,
+    *,
+    activations: Mapping[str, _ActivationView] | None = None,
+) -> tuple:
+    """Colapsa duplicados lógicos sin alterar el cálculo ni ocultar exclusiones manuales.
 
-    def score(mark) -> tuple:
-        source_rank = 1 if getattr(mark, 'source', None) == 'SOURCE_API' else 0
-        linked = 1 if getattr(mark, 'funcionario_id', None) is not None else 0
-        return (source_rank, linked, mark.record_id)
+    - Marcas **desactivadas** (``is_active is False``) se conservan todas para el detalle.
+    - Entre el resto, solo **una** marca por segundo y CI entra al cálculo (incluso si
+      hubiera varias con activación explícita activa).
+  """
+    activations = activations or {}
+
+    def excluded_from_evaluation(mark) -> bool:
+        decision = activations.get(mark.record_id)
+        return decision is not None and decision.is_active is False
 
     buckets: dict[tuple[str, datetime], list] = defaultdict(list)
     for row in rows:
         buckets[report_logical_key(row.user_id, row.timestamp)].append(row)
     merged: list = []
     for group in buckets.values():
-        preserved = [row for row in group if row.record_id in preserved_record_ids]
-        remainder = [row for row in group if row.record_id not in preserved_record_ids]
-        merged.extend(preserved)
-        if remainder:
-            best = remainder[0]
-            for candidate in remainder[1:]:
-                if score(candidate) > score(best):
+        excluded = [row for row in group if excluded_from_evaluation(row)]
+        eval_candidates = [row for row in group if not excluded_from_evaluation(row)]
+        merged.extend(excluded)
+        if eval_candidates:
+            best = eval_candidates[0]
+            for candidate in eval_candidates[1:]:
+                if _mark_score(candidate) > _mark_score(best):
                     best = candidate
             merged.append(best)
     return tuple(sorted(merged, key=lambda item: (item.timestamp, item.record_id)))

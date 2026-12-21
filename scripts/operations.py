@@ -16,7 +16,7 @@ from urllib.request import urlopen
 ROOT=Path(__file__).resolve().parents[1]
 PROJECT='rrhh-api-deploy'
 MANIFEST_KEYS={'release','source_sha','source_branch','build_date','status','notes'}
-HEAD='0013_export_format'
+HEAD='0015_shift_role_unplanned'
 APP_WRITERS=('api','worker','export-worker')
 HEALTH_SERVICES=('api','worker','export-worker','postgres')
 

@@ -30,7 +30,9 @@ git fetch origin main && git merge --ff-only origin/main
 export RELEASE_VERSION=$(python3 -c 'import json; print(json.load(open("release.json"))["release"])')
 export SOURCE_SHA=$(python3 -c 'import json; print(json.load(open("release.json"))["source_sha"])')
 bash scripts/preflight.sh
-bash scripts/validate_release.sh
+# Si la base está en 0013, migrar antes de validar/desplegar:
+python3 -B scripts/operations.py migrate --confirm-migrations
+bash scripts/validate_release.sh --confirm-local-validation
 bash scripts/deploy.sh
 python3 -B scripts/operations.py migrate --confirm-migrations
 bash scripts/healthcheck.sh

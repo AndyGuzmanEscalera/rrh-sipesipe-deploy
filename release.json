@@ -4,5 +4,5 @@
   "source_branch": "develop",
   "build_date": "2026-12-21T17:15:01.176768+00:00",
   "status": "prepared",
-  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; QA overlay applied if present; local validation required; no server deployment."
+  "notes": "Base runtime from https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api; QA overlay applied if present; Alembic head 0015_shift_role_unplanned; operations/compose aligned; local validation required; no server deployment."
 }

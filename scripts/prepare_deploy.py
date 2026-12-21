@@ -15,6 +15,42 @@ SOURCE_REPO='https://github.com/AndyGuzmanEscalera/rrhh-sipe-sipe-api'
 PATHS=['app','alembic','alembic.ini','requirements.txt','Dockerfile','.dockerignore','scripts']
 
 
+def alembic_head_from_versions(versions_dir: Path) -> str:
+    revisions: dict[str, str | None] = {}
+    for path in sorted(versions_dir.glob('*.py')):
+        text = path.read_text(encoding='utf-8')
+        rev = re.search(r"^revision\s*=\s*['\"]([^'\"]+)['\"]", text, re.MULTILINE)
+        down = re.search(r"^down_revision\s*=\s*(?:['\"]([^'\"]+)['\"]|None)", text, re.MULTILINE)
+        assert rev, f'Revision missing in {path.name}'
+        revisions[rev.group(1)] = down.group(1) if down and down.group(1) else None
+    downstream = {value for value in revisions.values() if value}
+    heads = [name for name in revisions if name not in downstream]
+    assert len(heads) == 1, f'Alembic head must be unique; found: {", ".join(heads)}'
+    return heads[0]
+
+
+def sync_operational_schema_head(deploy_root: Path) -> str:
+    """Alinea operations.py y healthchecks de compose con la cabeza Alembic promovida."""
+    head = alembic_head_from_versions(deploy_root / 'backend' / 'alembic' / 'versions')
+    ops_path = deploy_root / 'scripts' / 'operations.py'
+    if ops_path.is_file():
+        ops_text = ops_path.read_text(encoding='utf-8')
+        ops_text, count = re.subn(r"^HEAD='[^']+'$", f"HEAD='{head}'", ops_text, count=1, flags=re.MULTILINE)
+        assert count == 1, 'Could not update operations HEAD'
+        ops_path.write_text(ops_text, encoding='utf-8')
+    compose_path = deploy_root / 'docker-compose.yml'
+    if compose_path.is_file():
+        compose = compose_path.read_text(encoding='utf-8')
+        compose, replaced = re.subn(
+            r'(alembic_version"\)\)\.scalar\(\)==")[^"]+(")',
+            rf'\g<1>{head}\2',
+            compose,
+        )
+        assert replaced >= 2, 'Worker/export-worker Alembic healthchecks not updated'
+        compose_path.write_text(compose, encoding='utf-8')
+    return head
+
+
 def git(source,*args):
     return subprocess.check_output(['git','-C',str(source),*args],stderr=subprocess.PIPE)
 
@@ -98,9 +134,11 @@ def prepare(source,expected,validate_only=False,*,exact_runtime=False):
         if os.name == 'posix' and target.is_file():
             target.chmod(0o644)
     normalize_backend_runtime_permissions(ROOT / 'backend')
+    promoted_head = sync_operational_schema_head(ROOT)
     manifest=dict(release='qa-'+sha[:12],source_sha=sha,source_branch='develop',
         build_date=datetime.now(timezone.utc).isoformat(),status='prepared',
-        notes='Base runtime from '+SOURCE_REPO+('; exact committed runtime' if exact_runtime else '; QA overlay applied if present')+'; local validation required; no server deployment.')
+        notes='Base runtime from '+SOURCE_REPO+('; exact committed runtime' if exact_runtime else '; QA overlay applied if present')
+        +f'; Alembic head {promoted_head}; local validation required; no server deployment.')
     (ROOT/'release.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
     assert git(source,'rev-parse','HEAD').decode().strip()==sha
     assert not git(source,'status','--porcelain').strip()

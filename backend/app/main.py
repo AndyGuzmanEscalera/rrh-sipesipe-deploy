@@ -13,6 +13,7 @@ from app.biometric.api_client.errors import BiometricApiError
 from app.biometric.router import router as biometric
 from app.attendance.router import router as attendance
 from app.shifts.router import router as shifts
+from app.shift_roles.router import router as shift_roles
 from app.reports.router import router as reports
 from app.attendance.exit_slips_router import router as exit_slips
 from app.attendance.mark_justifications_router import router as mark_justifications
@@ -42,7 +43,7 @@ async def lifespan(_app: FastAPI):
 app=FastAPI(title='RRHH Sipe Sipe API',version='0.1.0',lifespan=lifespan)
 app.add_middleware(SafeErrorMiddleware)
 configure_cors(app,get_settings())
-for router in (biometric,attendance,shifts,reports,exit_slips,mark_justifications,exports,dashboard,masters):
+for router in (biometric,attendance,shifts,shift_roles,reports,exit_slips,mark_justifications,exports,dashboard,masters):
     app.include_router(router,dependencies=[Depends(get_actor)])
 app.include_router(session_router)
 

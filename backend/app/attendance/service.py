@@ -23,6 +23,7 @@ from app.shifts.employee_directory import active_shift_snapshot
 from app.attendance.evaluation_models import EvaluationPeriod,IndividualReport,ShiftHeader,GenerationResult,EmployeeEvaluationSummary,DayStatus
 from app.attendance import special_schedules
 from app.shifts.repository import ShiftRepository, effective_parameters, resolve_evaluation_shift_id
+from app.shift_roles.presentation import shift_role_info
 
 
 def _schedule_shift_uuid(schedule):
@@ -123,6 +124,7 @@ class AttendanceService:
                           for i in range((period.end_exclusive-period.start_date).days)]
             schedules, configured_shifts = self.shifts.evaluation_report_schedules(
                 employee_id, period_dates)
+            role_meta = self.shifts.last_shift_role_meta
             shift_ids_by_date = {
                 day: _schedule_shift_uuid(schedules[day][0]) for day in period_dates}
             self.specials = special_schedules.active_by_date(
@@ -191,6 +193,7 @@ class AttendanceService:
                 result=result.model_copy(update={'pending_configuration':all_issues,
                     'parameters_snapshot':parameters,'parameters_revision_id':revision.id if revision else None,
                     'special_schedule':special_schedules.schedule_info(special) if special is not None else None,
+                    'shift_role': shift_role_info(role_meta.get(day)),
                     # El RAW se conserva completo: la marca desactivada sigue
                     # visible, aunque no participa del calculo del dia.
                     'original_records':tuple(all_by_day.get(day,())),
@@ -234,6 +237,7 @@ class AttendanceService:
                          if effective_shift is not None else dates)
         schedules, configured_shifts = self.shifts.evaluation_report_schedules(
             employee_id, dates, shift_id=effective_shift, surrounding=surrounding)
+        role_meta = self.shifts.last_shift_role_meta
         shift_ids_by_date = {day: _schedule_shift_uuid(schedules[day][0]) for day in surrounding}
         self.specials = special_schedules.active_by_date(
             self.db, surrounding, shift_ids_by_date=shift_ids_by_date)
@@ -354,6 +358,7 @@ class AttendanceService:
             result = result.model_copy(update={'pending_configuration': all_issues,
                 'parameters_snapshot': values, 'parameters_revision_id': revision,
                 'special_schedule': special_schedules.schedule_info(special) if special is not None else None,
+                'shift_role': shift_role_info(role_meta.get(day)),
                 # El RAW se conserva completo: la marca desactivada sigue
                 # visible, aunque no participa del calculo del dia.
                 'original_records': tuple(original),

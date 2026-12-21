@@ -23,6 +23,7 @@ def workday_event(day, kind, clock):
 class ShiftRepository:
     def __init__(self, db):
         self.db = db
+        self.last_shift_role_meta: dict = {}
 
     def current_assignment_shift_id(self, employee_id, *, as_of: date | None = None):
         """Turno único vigente hoy; usado para evaluar informes (no histórico por fecha)."""
@@ -66,7 +67,19 @@ class ShiftRepository:
                 result[day] = None, missing
             else:
                 result[day] = templates[day]
-        return result, configured
+        from app.shift_roles.resolution import ShiftRoleResolver
+
+        result, role_names, meta = ShiftRoleResolver(self.db).apply_to_schedules(employee_id, span, result)
+        self.last_shift_role_meta = meta
+        names = dict.fromkeys(configured)
+        for day in span:
+            schedule, _ = result.get(day, (None, ()))
+            if schedule is not None and schedule.shift_id != 'nonworking' and schedule.name:
+                names[schedule.name] = None
+        if role_names:
+            for name in role_names:
+                names[name] = None
+        return result, tuple(names)
 
     def schedule(self, employee_id, day):
         schedules, _ = self.evaluation_report_schedules(employee_id, [day])
@@ -76,17 +89,28 @@ class ShiftRepository:
         shift = get_shift(self.db, shift_id)
         if not shift.is_active:
             raise problem('inactive_shift', 'Seleccione un turno activo.', 422)
-        blocks = {}
-        for segment in self.db.scalars(select(Segment).where(Segment.shift_id == shift_id)
-                                       .order_by(Segment.valid_from.desc(), Segment.sequence)):
-            blocks.setdefault(segment.sequence, segment)
-        latest = next((segment for segment in blocks.values() if segment.schedule_name is not None), None)
-        segments = tuple(segment for _, segment in sorted(blocks.items())
-                         if latest is None or segment.valid_from == latest.valid_from)
-        if not segments:
+        segments = tuple(
+            self.db.scalars(
+                select(Segment).where(Segment.shift_id == shift_id).order_by(Segment.sequence, Segment.valid_from)
+            )
+        )
+        configured: dict[str, None] = {}
+        days: dict = {}
+        for day in dates:
+            by_sequence: dict[int, Segment] = {}
+            for segment in segments:
+                if active_on(segment, day):
+                    by_sequence[segment.sequence] = segment
+            blocks = tuple(segment for _, segment in sorted(by_sequence.items()))
+            if not blocks:
+                days[day] = (None, ('employee_shift_source',))
+                continue
+            name = (blocks[0].schedule_name if blocks[0].schedule_name else None) or shift.name
+            configured[name] = None
+            days[day] = self._schedule_for(day, shift, name, blocks)
+        if not any(entry[0] is not None for entry in days.values()):
             raise problem('empty_shift', 'El turno no tiene un horario configurado.', 422)
-        return ({day: self._schedule_for(day, shift, shift.name, segments) for day in dates},
-                (shift.name,))
+        return days, tuple(configured)
 
     def report_schedules(self, employee_id, dates):
         start, end = dates[0], dates[-1]

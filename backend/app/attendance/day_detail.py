@@ -20,11 +20,16 @@ def is_scheduled_workday(day: DailyEvaluation) -> bool:
 
 
 def include_day_in_detail(day: DailyEvaluation, today: date) -> bool:
-    """Incluye lun–vie ya transcurridos; excluye fines de semana y fechas futuras."""
+    """Incluye lun–vie ya transcurridos; fines de semana solo si hay jornada planificada."""
     if day.date > today:
         return False
     if is_weekend(day.date):
-        return False
+        role = day.shift_role
+        return bool(
+            role
+            and role.kind == 'shift_role'
+            and is_scheduled_workday(day)
+        )
     return True
 
 

@@ -194,6 +194,15 @@ class ExitAuthorizationSnapshot(FrozenModel):
     justified_missing_events: tuple[str, ...] = ()
 
 
+class ShiftRoleDayInfo(FrozenModel):
+    """Planificación por rol de turno (origen del horario efectivo)."""
+    campaign_id: uuid.UUID | None = None
+    campaign_name: str
+    slot_id: uuid.UUID | None = None
+    slot_label: str | None = None
+    kind: str
+
+
 class SpecialScheduleInfo(FrozenModel):
     """Jornada institucional aplicada a una fecha (motivo y horario)."""
     date: date
@@ -219,6 +228,7 @@ class DailyEvaluation(FrozenModel):
     parameters_snapshot: EvaluationParameters | None = None
     parameters_revision_id: uuid.UUID | None = None
     special_schedule: SpecialScheduleInfo | None = None
+    shift_role: ShiftRoleDayInfo | None = None
     # Marcaciones desactivadas por el usuario: el RAW sigue intacto, pero la
     # marca no participa en el calculo del dia.
     excluded_record_ids: tuple[str, ...] = ()

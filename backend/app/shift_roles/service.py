@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
+from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
@@ -108,6 +109,7 @@ def campaign_detail(db, campaign_id: uuid.UUID) -> dict:
                                 'id': exc.id,
                                 'date': exc.date,
                                 'is_rest': exc.is_rest,
+                                'is_unplanned': exc.is_unplanned,
                                 'target_slot_id': exc.target_slot_id,
                             }
                             for exc in member.exceptions
@@ -135,6 +137,79 @@ def _member_active(member: ShiftRoleMember, day: date) -> bool:
 
 def _campaign_active(campaign: ShiftRoleCampaign, day: date) -> bool:
     return campaign.valid_from <= day <= campaign.valid_to
+
+
+def validation_report(db, campaign: ShiftRoleCampaign) -> dict:
+    errors: list[dict] = []
+    warnings: list[dict] = []
+    members = list(db.scalars(select(ShiftRoleMember).where(ShiftRoleMember.campaign_id == campaign.id)))
+    slots = list(db.scalars(select(ShiftRoleSlot).where(ShiftRoleSlot.campaign_id == campaign.id)))
+    if not slots:
+        errors.append({'code': 'shift_role_empty', 'message': 'No hay turnos configurados.'})
+    if campaign.valid_to < campaign.valid_from:
+        errors.append({'code': 'invalid_shift_role_period', 'message': 'La vigencia del rol no es válida.'})
+    seen: set[uuid.UUID] = set()
+    for member in members:
+        if member.employee_id_external in seen:
+            errors.append(
+                {
+                    'code': 'shift_role_duplicate_member',
+                    'employee_id': str(member.employee_id_external),
+                    'message': 'El funcionario está en más de un turno del mismo rol.',
+                }
+            )
+        seen.add(member.employee_id_external)
+        if member.valid_from < campaign.valid_from or (member.valid_to or campaign.valid_to) > campaign.valid_to:
+            warnings.append(
+                {
+                    'code': 'member_outside_campaign',
+                    'employee_id': str(member.employee_id_external),
+                    'message': 'La vigencia del funcionario excede el periodo del rol.',
+                }
+            )
+        for exc in member.exceptions:
+            if exc.date < campaign.valid_from or exc.date > campaign.valid_to:
+                errors.append(
+                    {
+                        'code': 'exception_outside_campaign',
+                        'employee_id': str(member.employee_id_external),
+                        'date': exc.date.isoformat(),
+                        'message': 'Hay asignaciones fuera del periodo del rol.',
+                    }
+                )
+            if exc.is_rest and exc.is_unplanned:
+                errors.append(
+                    {
+                        'code': 'invalid_exception',
+                        'employee_id': str(member.employee_id_external),
+                        'date': exc.date.isoformat(),
+                        'message': 'Una celda no puede ser descanso y sin planificación a la vez.',
+                    }
+                )
+    try:
+        validate_no_overlap(db, campaign)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, dict) else {'message': str(exc.detail)}
+        item = {
+            'code': detail.get('code', 'shift_role_overlap'),
+            'message': detail.get('message', 'Conflicto con otro rol publicado.'),
+        }
+        if detail.get('employee_id'):
+            item['employee_id'] = detail['employee_id']
+        errors.append(item)
+    by_slot: dict[uuid.UUID, int] = {}
+    for member in members:
+        by_slot[member.slot_id] = by_slot.get(member.slot_id, 0) + 1
+    return {
+        'valid': not errors,
+        'errors': errors,
+        'warnings': warnings,
+        'summary': {
+            'slot_count': len(slots),
+            'member_count': len(members),
+            'members_by_slot': {str(key): value for key, value in by_slot.items()},
+        },
+    }
 
 
 def validate_no_overlap(db, campaign: ShiftRoleCampaign):
@@ -176,10 +251,13 @@ def validate_no_overlap(db, campaign: ShiftRoleCampaign):
                 member_end,
             )
             if other_start <= other_end:
-                raise problem(
-                    'shift_role_overlap',
-                    'Hay funcionarios con roles publicados superpuestos en el mismo periodo.',
+                raise HTTPException(
                     422,
+                    detail={
+                        'code': 'shift_role_overlap',
+                        'message': 'Hay funcionarios con roles publicados superpuestos en el mismo periodo.',
+                        'employee_id': str(member.employee_id_external),
+                    },
                 )
 
 
@@ -221,6 +299,7 @@ def save_campaign(db, payload, actor_id, campaign_id: uuid.UUID | None = None):
         action = 'updated'
 
     slot_id_map: dict[str, uuid.UUID] = {}
+    pending_members: list[tuple[uuid.UUID, object]] = []
     for index, slot_payload in enumerate(payload.slots):
         slot = ShiftRoleSlot(
             campaign_id=row.id,
@@ -234,25 +313,35 @@ def save_campaign(db, payload, actor_id, campaign_id: uuid.UUID | None = None):
         db.flush()
         if slot_payload.client_key:
             slot_id_map[slot_payload.client_key] = slot.id
+        slot_id_map[str(slot.id)] = slot.id
         for member_payload in slot_payload.members:
-            member = ShiftRoleMember(
-                campaign_id=row.id,
-                slot_id=slot.id,
-                employee_id_external=member_payload.employee_id_external,
-                valid_from=member_payload.valid_from or payload.valid_from,
-                valid_to=member_payload.valid_to or payload.valid_to,
-            )
-            db.add(member)
-            db.flush()
-            for exc_payload in member_payload.exceptions:
-                db.add(
-                    ShiftRoleMemberException(
-                        member_id=member.id,
-                        date=exc_payload.date,
-                        is_rest=exc_payload.is_rest,
-                        target_slot_id=exc_payload.target_slot_id,
-                    )
+            pending_members.append((slot.id, member_payload))
+
+    def _resolve_target_slot_id(ref: uuid.UUID | None) -> uuid.UUID | None:
+        if ref is None:
+            return None
+        return slot_id_map.get(str(ref), ref)
+
+    for slot_id, member_payload in pending_members:
+        member = ShiftRoleMember(
+            campaign_id=row.id,
+            slot_id=slot_id,
+            employee_id_external=member_payload.employee_id_external,
+            valid_from=member_payload.valid_from or payload.valid_from,
+            valid_to=member_payload.valid_to or payload.valid_to,
+        )
+        db.add(member)
+        db.flush()
+        for exc_payload in member_payload.exceptions:
+            db.add(
+                ShiftRoleMemberException(
+                    member_id=member.id,
+                    date=exc_payload.date,
+                    is_rest=exc_payload.is_rest,
+                    is_unplanned=exc_payload.is_unplanned,
+                    target_slot_id=_resolve_target_slot_id(exc_payload.target_slot_id),
                 )
+            )
     _audit(db, row.id, action, actor_id, {'name': row.name})
     db.commit()
     return campaign_detail(db, row.id)
@@ -262,9 +351,17 @@ def publish_campaign(db, campaign_id: uuid.UUID, actor_id):
     row = get_campaign(db, campaign_id)
     if row.status != STATUS_DRAFT:
         raise problem('shift_role_locked', 'Solo los borradores pueden publicarse.', 409)
-    if not row.slots:
-        raise problem('shift_role_empty', 'No hay turnos configurados.', 422)
-    validate_no_overlap(db, row)
+    report = validation_report(db, row)
+    if not report['valid']:
+        raise HTTPException(
+            422,
+            detail={
+                'code': 'shift_role_validation_failed',
+                'message': 'Revise los conflictos antes de publicar.',
+                'errors': report['errors'],
+                'warnings': report['warnings'],
+            },
+        )
     row.status = STATUS_PUBLISHED
     row.updated_by_user_id_external = actor_id
     _audit(db, row.id, 'published', actor_id)
@@ -283,35 +380,69 @@ def cancel_campaign(db, campaign_id: uuid.UUID, actor_id):
     return campaign_detail(db, row.id)
 
 
-def duplicate_campaign(db, campaign_id: uuid.UUID, actor_id):
-    source = get_campaign(db, campaign_id)
-    from app.shift_roles.schemas import ShiftRoleSaveInput, SlotInput, MemberInput
+def duplicate_campaign(
+    db, campaign_id: uuid.UUID, actor_id, *, options=None,
+):
+    from app.shift_roles.schemas import DuplicateShiftRoleInput, MemberExceptionInput, MemberInput, ShiftRoleSaveInput, SlotInput
 
-    payload = ShiftRoleSaveInput(
-        name=f'{source.name} (copia)',
-        description=source.description,
-        valid_from=source.valid_from,
-        valid_to=source.valid_to,
-        organizational_unit_id_external=source.organizational_unit_id_external,
-        rotator_pool=source.rotator_pool,
-        slots=[
+    source = get_campaign(db, campaign_id)
+    options = options or DuplicateShiftRoleInput()
+    new_from = options.valid_from or source.valid_from
+    new_to = options.valid_to or source.valid_to
+    shift_days = (new_from - source.valid_from).days
+    slots_payload = []
+    for slot in sorted(source.slots, key=lambda item: item.sequence):
+        client_key = str(slot.id)
+        members_payload = []
+        for member in source.members:
+            if member.slot_id != slot.id:
+                continue
+            m_from = member.valid_from + timedelta(days=shift_days) if options.valid_from else member.valid_from
+            m_to = (member.valid_to + timedelta(days=shift_days) if member.valid_to and options.valid_from else member.valid_to)
+            if m_from < new_from:
+                m_from = new_from
+            if m_to and m_to > new_to:
+                m_to = new_to
+            exceptions = [
+                MemberExceptionInput(
+                    date=exc.date + timedelta(days=shift_days) if options.valid_from else exc.date,
+                    is_rest=exc.is_rest,
+                    is_unplanned=exc.is_unplanned,
+                    target_slot_id=exc.target_slot_id,
+                )
+                for exc in member.exceptions
+                if new_from <= (exc.date + timedelta(days=shift_days) if options.valid_from else exc.date) <= new_to
+            ]
+            members_payload.append(
+                MemberInput(
+                    employee_id_external=member.employee_id_external,
+                    valid_from=m_from,
+                    valid_to=m_to,
+                    exceptions=exceptions,
+                )
+            )
+        slots_payload.append(
             SlotInput(
-                client_key=str(slot.id),
+                client_key=client_key,
                 work_shift_id=slot.work_shift_id,
                 label=slot.label,
                 working_weekdays=slot.working_weekdays,
                 rest_weekdays=slot.rest_weekdays,
-                members=[
-                    MemberInput(
-                        employee_id_external=member.employee_id_external,
-                        valid_from=member.valid_from,
-                        valid_to=member.valid_to,
-                    )
-                    for member in source.members
-                    if member.slot_id == slot.id
-                ],
+                members=members_payload,
             )
-            for slot in sorted(source.slots, key=lambda item: item.sequence)
-        ],
+        )
+    payload = ShiftRoleSaveInput(
+        name=options.name or f'{source.name} (copia)',
+        description=source.description,
+        valid_from=new_from,
+        valid_to=new_to,
+        organizational_unit_id_external=source.organizational_unit_id_external,
+        rotator_pool=source.rotator_pool,
+        slots=slots_payload,
     )
     return save_campaign(db, payload, actor_id)
+
+
+def preview_campaign(db, campaign_id: uuid.UUID) -> dict:
+    row = get_campaign(db, campaign_id)
+    return {'campaign': campaign_detail(db, campaign_id), **validation_report(db, row)}

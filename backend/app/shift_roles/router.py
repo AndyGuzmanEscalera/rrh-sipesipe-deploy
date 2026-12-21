@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 from app.core.security import require_permission
 from app.db.session import get_db
 from app.shift_roles import service
-from app.shift_roles.schemas import ShiftRoleSaveInput
+from app.shift_roles.schemas import DuplicateShiftRoleInput, ShiftRoleSaveInput, ShiftRoleValidateResult
 
 router = APIRouter(prefix='/rrhh/shift-roles', tags=['shift-roles'])
 
@@ -74,7 +74,27 @@ def cancel_shift_role(
 @router.post('/{campaign_id}/duplicate', status_code=201)
 def duplicate_shift_role(
     campaign_id: uuid.UUID,
+    payload: DuplicateShiftRoleInput | None = None,
     db=Depends(get_db),
     actor=Depends(require_permission('rrhh.manage')),
 ):
-    return service.duplicate_campaign(db, campaign_id, actor.id)
+    return service.duplicate_campaign(db, campaign_id, actor.id, options=payload)
+
+
+@router.post('/{campaign_id}/validate', response_model=ShiftRoleValidateResult)
+def validate_shift_role(
+    campaign_id: uuid.UUID,
+    db=Depends(get_db),
+    actor=Depends(require_permission('rrhh.read')),
+):
+    row = service.get_campaign(db, campaign_id)
+    return service.validation_report(db, row)
+
+
+@router.get('/{campaign_id}/preview')
+def preview_shift_role(
+    campaign_id: uuid.UUID,
+    db=Depends(get_db),
+    actor=Depends(require_permission('rrhh.read')),
+):
+    return service.preview_campaign(db, campaign_id)

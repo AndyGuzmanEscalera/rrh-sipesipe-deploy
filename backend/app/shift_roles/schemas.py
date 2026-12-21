@@ -7,7 +7,14 @@ from pydantic import BaseModel, Field
 class MemberExceptionInput(BaseModel):
     date: date
     is_rest: bool = False
+    is_unplanned: bool = False
     target_slot_id: uuid.UUID | None = None
+
+
+class DuplicateShiftRoleInput(BaseModel):
+    name: str | None = Field(default=None, max_length=200)
+    valid_from: date | None = None
+    valid_to: date | None = None
 
 
 class MemberInput(BaseModel):
@@ -34,3 +41,10 @@ class ShiftRoleSaveInput(BaseModel):
     organizational_unit_id_external: uuid.UUID | None = None
     rotator_pool: bool = False
     slots: list[SlotInput]
+
+
+class ShiftRoleValidateResult(BaseModel):
+    valid: bool
+    errors: list[dict] = Field(default_factory=list)
+    warnings: list[dict] = Field(default_factory=list)
+    summary: dict = Field(default_factory=dict)

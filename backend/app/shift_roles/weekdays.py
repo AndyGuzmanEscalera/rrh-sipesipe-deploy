@@ -11,9 +11,14 @@ def weekday_bit(day: date) -> int:
 
 
 def is_working_day(day: date, working_mask: int, rest_mask: int) -> bool:
+    return plan_kind(day, working_mask, rest_mask) == 'work'
+
+
+def plan_kind(day: date, working_mask: int, rest_mask: int) -> str:
+    """work | rest | unplanned (sin overlay de rol; no es descanso explícito)."""
     bit = weekday_bit(day)
     if rest_mask & bit:
-        return False
+        return 'rest'
     if working_mask & bit:
-        return True
-    return False
+        return 'work'
+    return 'unplanned'

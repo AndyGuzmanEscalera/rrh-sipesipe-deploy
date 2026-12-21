@@ -83,6 +83,7 @@ class ShiftRoleMemberException(Base):
     member_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey('shift_role_members.id', ondelete='CASCADE'))
     date: Mapped[date] = mapped_column(Date, nullable=False)
     is_rest: Mapped[bool] = mapped_column(default=False)
+    is_unplanned: Mapped[bool] = mapped_column(default=False)
     target_slot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey('shift_role_slots.id'))
 
     member: Mapped[ShiftRoleMember] = relationship(back_populates='exceptions')

@@ -5,7 +5,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, select
 
 from app.attendance.evaluation_models import DaySchedule
 from app.shift_roles.models import (
@@ -16,7 +16,7 @@ from app.shift_roles.models import (
     ShiftRoleRotator,
     ShiftRoleSlot,
 )
-from app.shift_roles.weekdays import is_working_day
+from app.shift_roles.weekdays import plan_kind
 from app.shifts.repository import ShiftRepository
 
 
@@ -83,6 +83,23 @@ class ShiftRoleResolver:
             return active[0]
         return active[0] if active else None
 
+    def _rest_schedule(self, day: date, campaign: ShiftRoleCampaign):
+        meta = ResolvedShiftRoleDay(campaign.id, campaign.name, None, None, 'rest')
+        return (
+            DaySchedule(day=day, shift_id='nonworking', name='Descanso programado (rol de turno)'),
+            (),
+            meta,
+        )
+
+    def _unplanned_meta(self, campaign: ShiftRoleCampaign, slot: ShiftRoleSlot | None):
+        return ResolvedShiftRoleDay(
+            campaign.id,
+            campaign.name,
+            slot.id if slot else None,
+            slot.label if slot else None,
+            'unplanned',
+        )
+
     def resolve_day(
         self,
         employee_id: uuid.UUID,
@@ -121,36 +138,35 @@ class ShiftRoleResolver:
         slot_map = slots_by_campaign.get(member.campaign_id, {})
         exceptions = exceptions or self._exceptions({row.id for row in members})
         exception = exceptions.get((member.id, day))
+        home_slot = slot_map.get(member.slot_id)
 
-        slot: ShiftRoleSlot | None
         if exception is not None:
+            if exception.is_unplanned:
+                return None, (), self._unplanned_meta(campaign, home_slot)
             if exception.is_rest:
-                meta = ResolvedShiftRoleDay(campaign.id, campaign.name, None, None, 'rest')
-                return (
-                    DaySchedule(day=day, shift_id='nonworking', name='Descanso programado (rol de turno)'),
-                    (),
-                    meta,
-                )
-            slot = slot_map.get(exception.target_slot_id) if exception.target_slot_id else None
+                return self._rest_schedule(day, campaign)
+            if exception.target_slot_id:
+                slot = slot_map.get(exception.target_slot_id)
+            else:
+                slot = home_slot
         else:
-            slot = slot_map.get(member.slot_id)
+            slot = home_slot
 
         if slot is None:
             return None, ('shift_role_pending',), ResolvedShiftRoleDay(
                 campaign.id, campaign.name, None, None, 'pending'
             )
 
-        if exception is None and not is_working_day(day, slot.working_weekdays, slot.rest_weekdays):
-            meta = ResolvedShiftRoleDay(campaign.id, campaign.name, slot.id, slot.label, 'rest')
-            return (
-                DaySchedule(day=day, shift_id='nonworking', name='Descanso programado (rol de turno)'),
-                (),
-                meta,
-            )
+        if exception is None:
+            kind = plan_kind(day, slot.working_weekdays, slot.rest_weekdays)
+            if kind == 'unplanned':
+                return None, (), self._unplanned_meta(campaign, slot)
+            if kind == 'rest':
+                return self._rest_schedule(day, campaign)
 
         templates, _ = self._shifts.template_schedules(slot.work_shift_id, [day])
         schedule, issues = templates[day]
-        label = slot.label or schedule.name if schedule else None
+        label = slot.label or (schedule.name if schedule else None)
         if schedule is not None:
             schedule = schedule.model_copy(update={'name': f'{campaign.name} — {label or schedule.name}'})
         meta = ResolvedShiftRoleDay(campaign.id, campaign.name, slot.id, slot.label, 'shift_role')
@@ -196,6 +212,8 @@ class ShiftRoleResolver:
             if meta is None:
                 continue
             meta_by_day[day] = meta
+            if meta.kind == 'unplanned':
+                continue
             if meta.kind == 'shift_role' and schedule is not None:
                 names.add(schedule.name)
             entry = result.get(day)
@@ -204,5 +222,8 @@ class ShiftRoleResolver:
             )
             if calendar_nonworking:
                 continue
-            result[day] = (schedule, issues)
+            if meta.kind == 'rest':
+                result[day] = (schedule, issues)
+            elif schedule is not None:
+                result[day] = (schedule, issues)
         return result, tuple(sorted(names)), meta_by_day

@@ -107,13 +107,27 @@ def run_once(factory=session_factory, bind=None, service_factory=BiometricServic
                 job.finished_at = datetime.now(timezone.utc)
                 db.commit()
         except Exception as exc:
-            code=exc.code if isinstance(exc,BiometricApiError) else 'biometric_sync_failed'
-            logger.error('Biometric attendance sync failed: job=%s device=%s code=%s', job_id, device_id, code)
+            code = exc.code if isinstance(exc, BiometricApiError) else 'biometric_sync_failed'
+            origin = f'{type(exc).__module__}.{type(exc).__name__}'
+            logger.error(
+                'Biometric sync failed: job=%s device=%s code=%s origin=%s detail=%s',
+                job_id,
+                device_id,
+                code,
+                origin,
+                str(exc)[:500],
+                exc_info=True,
+            )
             with factory() as db:
-                fail_attempt(db,job_id,code)
-                job=db.get(Sync,job_id)
-                job.status,job.error_code,job.error_message='failed',code,'No se completó el rango; revise cobertura por día.'
-                job.finished_at=datetime.now(timezone.utc)
+                fail_attempt(db, job_id, code)
+                job = db.get(Sync, job_id)
+                job.status = 'failed'
+                job.error_code = code
+                job.error_message = (
+                    f'No se completó el rango ({origin}: {str(exc)[:240]}). '
+                    'Revise cobertura por día y registros del dispositivo.'
+                )
+                job.finished_at = datetime.now(timezone.utc)
                 db.commit()
         return True
 

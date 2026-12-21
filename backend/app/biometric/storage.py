@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
+from app.biometric.advisory_lock import ingest_advisory_lock_keys
 from app.biometric.dedup import ci_second_ingest_key, normalize_biometric_user_id, normalize_mark_timestamp
 from app.biometric.ingest_validate import IngestRejection, _rejection_from_raw, normalize_record_payload
 from app.biometric.models import Device, EmployeeLink, Record
@@ -49,10 +50,8 @@ def persist_records(db, device_id, rows, source='SOURCE_API'):
 
 def _advisory_lock_ci_second(db, user_id: str, stamp: datetime) -> None:
     """Serializa ingestas concurrentes de la misma marcación lógica (CI + segundo)."""
-    db.execute(
-        text("SELECT pg_advisory_xact_lock(hashtext(:payload))"),
-        {'payload': f'{normalize_biometric_user_id(user_id)}\0{stamp.isoformat()}'},
-    )
+    key1, key2 = ingest_advisory_lock_keys(user_id, stamp)
+    db.execute(text('SELECT pg_advisory_xact_lock(:key1, :key2)'), {'key1': key1, 'key2': key2})
 
 
 def _logical_duplicate_exists(db, row: dict) -> bool:

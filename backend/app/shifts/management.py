@@ -52,6 +52,7 @@ class ShiftState(BaseModel):
 class ChangeAssignment(BaseModel):
     shift_id: UUID | None
     effective_from: date | None = None
+    acknowledge_historical_vigence: bool = False
 
 
 def lock_shift_writes(db):
@@ -185,9 +186,14 @@ def set_shift_active(db, shift_id, active, actor_id):
 def change_assignment(db, employee_id, payload, actor_id):
     lock_shift_writes(db)
     today = local_today()
-    if payload.effective_from is not None and payload.effective_from < today:
-        raise problem('historical_assignment_locked', 'La vigencia no puede ser anterior a hoy.', 409)
     effective = payload.effective_from or today
+    historical_backdate = payload.effective_from is not None and payload.effective_from < today
+    if historical_backdate and not payload.acknowledge_historical_vigence:
+        raise problem(
+            'historical_assignment_locked',
+            'Para vigencia anterior a hoy confirme acknowledge_historical_vigence.',
+            409,
+        )
     if payload.shift_id:
         shift = get_shift(db, payload.shift_id)
         if not shift.is_active or shift.valid_from > effective or (shift.valid_to and shift.valid_to < effective):
@@ -270,6 +276,7 @@ def change_assignment(db, employee_id, payload, actor_id):
             previous=previous,
             effective_from=effective.isoformat(),
             shift_id=str(shift.id) if shift else None,
+            historical_backdate=historical_backdate,
         ),
     ))
     db.commit()

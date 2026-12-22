@@ -151,6 +151,7 @@ class BulkAssignmentInput(BaseModel):
     employee_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
     shift_id: uuid.UUID | None = None
     effective_from: date | None = None
+    acknowledge_historical_vigence: bool = False
 
 
 def bulk_change_assignments(db, client, payload: BulkAssignmentInput, actor_id: uuid.UUID):
@@ -163,6 +164,7 @@ def bulk_change_assignments(db, client, payload: BulkAssignmentInput, actor_id: 
             change = management.ChangeAssignment(
                 shift_id=payload.shift_id,
                 effective_from=payload.effective_from,
+                acknowledge_historical_vigence=payload.acknowledge_historical_vigence,
             )
             management.change_assignment(db, employee_id, change, actor_id)
             succeeded.append(str(employee_id))

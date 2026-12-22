@@ -13,6 +13,22 @@ def active_on(row, day):
     return row.valid_from <= day and (row.valid_to is None or day <= row.valid_to)
 
 
+def segments_for_day(segments, day: date):
+    """Bloques de turno vigentes en un día (revisión activa o última con valid_from <= día)."""
+    by_sequence: dict[int, Segment] = {}
+    for segment in segments:
+        if active_on(segment, day):
+            by_sequence[segment.sequence] = segment
+    if by_sequence:
+        return tuple(segment for _, segment in sorted(by_sequence.items()))
+    revision_dates = sorted({segment.valid_from for segment in segments if segment.valid_from <= day})
+    if not revision_dates:
+        return ()
+    revision = revision_dates[-1]
+    revision_blocks = [segment for segment in segments if segment.valid_from == revision]
+    return tuple(sorted(revision_blocks, key=lambda segment: segment.sequence))
+
+
 def workday_event(day, kind, clock):
     moment = datetime.combine(day, clock)
     return ExpectedEvent(kind=kind, expected_at=moment,
@@ -26,7 +42,7 @@ class ShiftRepository:
         self.last_shift_role_meta: dict = {}
 
     def current_assignment_shift_id(self, employee_id, *, as_of: date | None = None):
-        """Turno único vigente hoy; usado para evaluar informes (no histórico por fecha)."""
+        """Turno asignado al funcionario en la fecha indicada (por defecto hoy)."""
         day = as_of or local_today()
         rows = list(self.db.scalars(select(Assignment).where(
             Assignment.funcionario_id_external == employee_id,
@@ -44,29 +60,24 @@ class ShiftRepository:
         ))}
 
     def evaluation_report_schedules(self, employee_id, dates, *, shift_id=None, surrounding=None):
-        """Aplica el turno indicado (o el vigente hoy) a todas las fechas del informe."""
+        """Horario por día: asignación habitual histórica, override explícito o rol de turno."""
         span = surrounding if surrounding is not None else dates
-        start, end = span[0], span[-1]
-        calendar = self._calendar_map(employee_id, start, end)
-        resolved = shift_id if shift_id is not None else self.current_assignment_shift_id(employee_id)
-        templates = {}
-        configured: tuple[str, ...] = ()
-        templates: dict = {}
-        if resolved is not None:
-            templates, configured = self.template_schedules(resolved, span)
-        result = {}
-        missing = ('employee_shift_source',)
-        for day in span:
-            entry = calendar.get(day)
-            if entry is not None and not entry.is_working:
-                result[day] = (
-                    DaySchedule(day=day, shift_id='nonworking', name='Día no laborable confirmado'),
-                    (),
-                )
-            elif resolved is None:
-                result[day] = None, missing
-            else:
-                result[day] = templates[day]
+        if shift_id is not None:
+            templates, configured = self.template_schedules(shift_id, span)
+            calendar = self._calendar_map(employee_id, span[0], span[-1])
+            missing = ('employee_shift_source',)
+            result = {}
+            for day in span:
+                entry = calendar.get(day)
+                if entry is not None and not entry.is_working:
+                    result[day] = (
+                        DaySchedule(day=day, shift_id='nonworking', name='Día no laborable confirmado'),
+                        (),
+                    )
+                else:
+                    result[day] = templates[day]
+        else:
+            result, configured = self.report_schedules(employee_id, span)
         from app.shift_roles.resolution import ShiftRoleResolver
 
         result, role_names, meta = ShiftRoleResolver(self.db).apply_to_schedules(employee_id, span, result)
@@ -97,11 +108,7 @@ class ShiftRepository:
         configured: dict[str, None] = {}
         days: dict = {}
         for day in dates:
-            by_sequence: dict[int, Segment] = {}
-            for segment in segments:
-                if active_on(segment, day):
-                    by_sequence[segment.sequence] = segment
-            blocks = tuple(segment for _, segment in sorted(by_sequence.items()))
+            blocks = segments_for_day(segments, day)
             if not blocks:
                 days[day] = (None, ('employee_shift_source',))
                 continue
@@ -135,7 +142,7 @@ class ShiftRepository:
             shift = shifts.get(active[0].shift_id) if len(active) == 1 else None
             blocks = ()
             if shift is not None and active_on(shift, day):
-                blocks = tuple(block for block in segments_by_shift.get(shift.id, ()) if active_on(block, day))
+                blocks = segments_for_day(segments_by_shift.get(shift.id, ()), day)
                 name = (blocks[0].schedule_name if blocks else None) or shift.name
                 configured_names[name] = None
             if entry is not None and not entry.is_working:
@@ -180,7 +187,7 @@ class ShiftRepository:
 
 
 def resolve_evaluation_shift_id(db, employee_id, override=None, *, as_of: date | None = None):
-    """Turno usado para evaluar un informe: override explícito o asignación vigente hoy."""
+    """Turno usado para evaluar un informe: override explícito o asignación en la fecha."""
     if override is not None:
         return override
     return ShiftRepository(db).current_assignment_shift_id(employee_id, as_of=as_of)

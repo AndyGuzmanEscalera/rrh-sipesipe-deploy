@@ -28,8 +28,8 @@ class SlotInput(BaseModel):
     client_key: str | None = None
     work_shift_id: uuid.UUID
     label: str | None = Field(default=None, max_length=120)
-    working_weekdays: int = Field(default=31, ge=0, le=127)
-    rest_weekdays: int = Field(default=96, ge=0, le=127)
+    working_weekdays: int = Field(default=0, ge=0, le=127)
+    rest_weekdays: int = Field(default=0, ge=0, le=127)
     members: list[MemberInput] = Field(default_factory=list)
 
 

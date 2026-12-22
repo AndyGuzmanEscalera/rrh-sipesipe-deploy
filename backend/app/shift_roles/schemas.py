@@ -43,6 +43,10 @@ class ShiftRoleSaveInput(BaseModel):
     slots: list[SlotInput]
 
 
+class ShiftRoleAmendInput(ShiftRoleSaveInput):
+    modification_reason: str = Field(min_length=5, max_length=2000)
+
+
 class ShiftRoleValidateResult(BaseModel):
     valid: bool
     errors: list[dict] = Field(default_factory=list)

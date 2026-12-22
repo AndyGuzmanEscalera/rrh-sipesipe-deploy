@@ -261,42 +261,12 @@ def validate_no_overlap(db, campaign: ShiftRoleCampaign):
                 )
 
 
-def save_campaign(db, payload, actor_id, campaign_id: uuid.UUID | None = None):
-    _validate_slots(payload.slots)
-    if payload.valid_to < payload.valid_from:
-        raise problem('invalid_shift_role_period', 'La vigencia del rol no es válida.', 422)
-
-    if campaign_id is None:
-        row = ShiftRoleCampaign(
-            name=payload.name,
-            description=payload.description,
-            valid_from=payload.valid_from,
-            valid_to=payload.valid_to,
-            organizational_unit_id_external=payload.organizational_unit_id_external,
-            rotator_pool=payload.rotator_pool,
-            created_by_user_id_external=actor_id,
-            updated_by_user_id_external=actor_id,
-        )
-        db.add(row)
-        db.flush()
-        action = 'created'
-    else:
-        row = get_campaign(db, campaign_id)
-        if row.status != STATUS_DRAFT:
-            raise problem('shift_role_locked', 'Solo se pueden editar roles en borrador.', 409)
-        row.name = payload.name
-        row.description = payload.description
-        row.valid_from = payload.valid_from
-        row.valid_to = payload.valid_to
-        row.organizational_unit_id_external = payload.organizational_unit_id_external
-        row.rotator_pool = payload.rotator_pool
-        row.updated_by_user_id_external = actor_id
-        for child in list(row.slots):
-            db.delete(child)
-        for child in list(row.members):
-            db.delete(child)
-        db.flush()
-        action = 'updated'
+def _replace_campaign_children(db, row: ShiftRoleCampaign, payload) -> dict[str, uuid.UUID]:
+    for child in list(row.members):
+        db.delete(child)
+    for child in list(row.slots):
+        db.delete(child)
+    db.flush()
 
     slot_id_map: dict[str, uuid.UUID] = {}
     pending_members: list[tuple[uuid.UUID, object]] = []
@@ -342,8 +312,121 @@ def save_campaign(db, payload, actor_id, campaign_id: uuid.UUID | None = None):
                     target_slot_id=_resolve_target_slot_id(exc_payload.target_slot_id),
                 )
             )
+    return slot_id_map
+
+
+def _apply_campaign_fields(row: ShiftRoleCampaign, payload, actor_id):
+    row.name = payload.name
+    row.description = payload.description
+    row.valid_from = payload.valid_from
+    row.valid_to = payload.valid_to
+    row.organizational_unit_id_external = payload.organizational_unit_id_external
+    row.rotator_pool = payload.rotator_pool
+    row.updated_by_user_id_external = actor_id
+
+
+def save_campaign(db, payload, actor_id, campaign_id: uuid.UUID | None = None):
+    _validate_slots(payload.slots)
+    if payload.valid_to < payload.valid_from:
+        raise problem('invalid_shift_role_period', 'La vigencia del rol no es válida.', 422)
+
+    if campaign_id is None:
+        row = ShiftRoleCampaign(
+            name=payload.name,
+            description=payload.description,
+            valid_from=payload.valid_from,
+            valid_to=payload.valid_to,
+            organizational_unit_id_external=payload.organizational_unit_id_external,
+            rotator_pool=payload.rotator_pool,
+            created_by_user_id_external=actor_id,
+            updated_by_user_id_external=actor_id,
+        )
+        db.add(row)
+        db.flush()
+        action = 'created'
+    else:
+        row = get_campaign(db, campaign_id)
+        if row.status != STATUS_DRAFT:
+            raise problem('shift_role_locked', 'Solo se pueden editar roles en borrador.', 409)
+        _apply_campaign_fields(row, payload, actor_id)
+        action = 'updated'
+
+    _replace_campaign_children(db, row, payload)
     _audit(db, row.id, action, actor_id, {'name': row.name})
     db.commit()
+    return campaign_detail(db, row.id)
+
+
+def amend_published_campaign(db, campaign_id: uuid.UUID, payload, actor_id):
+    """Sustitución atómica de la planificación publicada (la vigente se conserva hasta commit)."""
+    _validate_slots(payload.slots)
+    if payload.valid_to < payload.valid_from:
+        raise problem('invalid_shift_role_period', 'La vigencia del rol no es válida.', 422)
+
+    reason = (payload.modification_reason or '').strip()
+    if len(reason) < 5:
+        raise problem(
+            'modification_reason_required',
+            'Indique el motivo de la modificación (mínimo 5 caracteres).',
+            422,
+        )
+
+    row = get_campaign(db, campaign_id)
+    if row.status != STATUS_PUBLISHED:
+        raise problem(
+            'shift_role_not_published',
+            'Solo se pueden modificar roles en estado publicado.',
+            409,
+        )
+
+    previous = {
+        'name': row.name,
+        'valid_from': row.valid_from.isoformat(),
+        'valid_to': row.valid_to.isoformat(),
+        'member_count': len(row.members),
+        'slot_count': len(row.slots),
+    }
+    affected_employees = sorted({str(m.employee_id_external) for m in row.members})
+
+    try:
+        _apply_campaign_fields(row, payload, actor_id)
+        _replace_campaign_children(db, row, payload)
+        db.flush()
+        report = validation_report(db, row)
+        if not report['valid']:
+            raise HTTPException(
+                422,
+                detail={
+                    'code': 'shift_role_validation_failed',
+                    'message': 'Revise los conflictos antes de aplicar la modificación.',
+                    'errors': report['errors'],
+                    'warnings': report['warnings'],
+                },
+            )
+        new_employees = sorted(
+            {str(m.employee_id_external) for m in db.scalars(
+                select(ShiftRoleMember).where(ShiftRoleMember.campaign_id == row.id)
+            )}
+        )
+        _audit(
+            db,
+            row.id,
+            'amended',
+            actor_id,
+            {
+                'reason': reason,
+                'previous': previous,
+                'affected_employee_ids': sorted(set(affected_employees) | set(new_employees)),
+                'biometric_note': (
+                    'La asistencia biométrica se recalcula al consultar informes; '
+                    'no se alteran marcaciones, papeletas ni justificaciones.'
+                ),
+            },
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return campaign_detail(db, row.id)
 
 

@@ -6,7 +6,12 @@ from fastapi import APIRouter, Depends
 from app.core.security import require_permission
 from app.db.session import get_db
 from app.shift_roles import service
-from app.shift_roles.schemas import DuplicateShiftRoleInput, ShiftRoleSaveInput, ShiftRoleValidateResult
+from app.shift_roles.schemas import (
+    DuplicateShiftRoleInput,
+    ShiftRoleAmendInput,
+    ShiftRoleSaveInput,
+    ShiftRoleValidateResult,
+)
 
 router = APIRouter(prefix='/rrhh/shift-roles', tags=['shift-roles'])
 
@@ -51,6 +56,16 @@ def update_shift_role(
     actor=Depends(require_permission('rrhh.manage')),
 ):
     return service.save_campaign(db, payload, actor.id, campaign_id)
+
+
+@router.post('/{campaign_id}/amend')
+def amend_shift_role(
+    campaign_id: uuid.UUID,
+    payload: ShiftRoleAmendInput,
+    db=Depends(get_db),
+    actor=Depends(require_permission('rrhh.manage')),
+):
+    return service.amend_published_campaign(db, campaign_id, payload, actor.id)
 
 
 @router.post('/{campaign_id}/publish')

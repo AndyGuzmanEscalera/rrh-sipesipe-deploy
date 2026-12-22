@@ -14,7 +14,9 @@ def active_on(row, day):
 
 
 def segments_for_day(segments, day: date):
-    """Bloques de turno vigentes en un día (revisión activa o última con valid_from <= día)."""
+    """Bloques vigentes en el día; si el alta técnica es posterior, usa la definición del turno."""
+    if not segments:
+        return ()
     by_sequence: dict[int, Segment] = {}
     for segment in segments:
         if active_on(segment, day):
@@ -22,11 +24,42 @@ def segments_for_day(segments, day: date):
     if by_sequence:
         return tuple(segment for _, segment in sorted(by_sequence.items()))
     revision_dates = sorted({segment.valid_from for segment in segments if segment.valid_from <= day})
-    if not revision_dates:
-        return ()
-    revision = revision_dates[-1]
+    revision = revision_dates[-1] if revision_dates else min(segment.valid_from for segment in segments)
     revision_blocks = [segment for segment in segments if segment.valid_from == revision]
     return tuple(sorted(revision_blocks, key=lambda segment: segment.sequence))
+
+
+def habitual_fallback_assignment(assignments, *, today: date | None = None):
+    """Asignación habitual permanente de respaldo (vigente hoy o abierta más reciente)."""
+    if not assignments:
+        return None
+    day = today or local_today()
+    active_today = [row for row in assignments if active_on(row, day)]
+    if len(active_today) == 1:
+        return active_today[0]
+    if len(active_today) > 1:
+        active_today.sort(key=lambda row: row.valid_from, reverse=True)
+        return active_today[0]
+    candidates = [
+        row for row in assignments
+        if row.valid_to is None or row.valid_to >= day
+    ]
+    if not candidates:
+        candidates = list(assignments)
+    candidates.sort(key=lambda row: row.valid_from, reverse=True)
+    return candidates[0]
+
+
+def assignment_shift_for_day(assignments, day: date, *, today: date | None = None):
+    """Turno del día: asignación histórica vigente o habitual de respaldo."""
+    active = [row for row in assignments if active_on(row, day)]
+    if len(active) == 1:
+        return active[0].shift_id
+    if len(active) > 1:
+        active.sort(key=lambda row: row.valid_from, reverse=True)
+        return active[0].shift_id
+    fallback = habitual_fallback_assignment(assignments, today=today)
+    return fallback.shift_id if fallback is not None else None
 
 
 def workday_event(day, kind, clock):
@@ -121,30 +154,39 @@ class ShiftRepository:
 
     def report_schedules(self, employee_id, dates):
         start, end = dates[0], dates[-1]
+        today = local_today()
         calendar = {row.date: row for row in self.db.scalars(select(CalendarDay).where(
             CalendarDay.funcionario_id_external == employee_id, CalendarDay.date.between(start, end)))}
         assignments = tuple(self.db.scalars(select(Assignment).where(
-            Assignment.funcionario_id_external == employee_id, Assignment.valid_from <= end,
-            or_(Assignment.valid_to.is_(None), Assignment.valid_to >= start))))
+            Assignment.funcionario_id_external == employee_id,
+            or_(Assignment.valid_to.is_(None), Assignment.valid_to >= start),
+        ).order_by(Assignment.valid_from)))
         ids = {assignment.shift_id for assignment in assignments}
+        fallback = habitual_fallback_assignment(assignments, today=today)
+        if fallback is not None:
+            ids.add(fallback.shift_id)
+        if not ids:
+            return {day: (None, ('employee_shift_source',)) for day in dates}, ()
         shifts = {row.id: row for row in self.db.scalars(select(Shift).where(Shift.id.in_(ids)))}
         segments_by_shift = {}
-        for segment in self.db.scalars(select(Segment).where(
-                Segment.shift_id.in_(ids), Segment.valid_from <= end,
-                or_(Segment.valid_to.is_(None), Segment.valid_to >= start)).order_by(Segment.sequence)):
+        for segment in self.db.scalars(
+            select(Segment).where(Segment.shift_id.in_(ids)).order_by(Segment.sequence, Segment.valid_from),
+        ):
             segments_by_shift.setdefault(segment.shift_id, []).append(segment)
 
         result = {}
         configured_names = {}
         for day in dates:
             entry = calendar.get(day)
-            active = [row for row in assignments if active_on(row, day)]
-            shift = shifts.get(active[0].shift_id) if len(active) == 1 else None
+            shift_id = assignment_shift_for_day(assignments, day, today=today)
+            shift = shifts.get(shift_id) if shift_id is not None else None
             blocks = ()
-            if shift is not None and active_on(shift, day):
+            name = None
+            if shift is not None and shift.is_active:
                 blocks = segments_for_day(segments_by_shift.get(shift.id, ()), day)
-                name = (blocks[0].schedule_name if blocks else None) or shift.name
-                configured_names[name] = None
+                if blocks:
+                    name = (blocks[0].schedule_name if blocks[0].schedule_name else None) or shift.name
+                    configured_names[name] = None
             if entry is not None and not entry.is_working:
                 result[day] = DaySchedule(day=day, shift_id='nonworking', name='Día no laborable confirmado'), ()
             elif not blocks:
